@@ -1,0 +1,15 @@
+services:
+  melee:
+    build: .
+    image: melee-arena:1
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - records:/data
+    restart: unless-stopped
+    ports:
+      - "${MELEE_BIND:-127.0.0.1}:31944:8080"
+volumes:
+  records:
