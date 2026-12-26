@@ -144,3 +144,32 @@ runs. The match counter averaged 59.76 to 60.02 steps per second, even
 in the 4K run where original frame delivery fell to 55.40 FPS. This checks
 game speed only. Frame-perfect input timing, motion accuracy and
 competitive parity remain unverified.
+
+## Local stage previews
+
+Melee can display high-resolution stage renders in offline Stage Select,
+online voting and the online loading screen. The optional cache lives at
+`/data/gcf-ppsa98994/stage-previews-v1.bgra` on PS5. It is read once
+before the game starts. Keep it with your own game data through updates.
+Missing or incomplete files fall back to the original thumbnails. Removing
+only this cache and relaunching restores the disc previews.
+
+To regenerate your own cache, run the Linux host benchmark first to build
+the guest and its host objects. Use a local revision 2 disc and an isolated
+host test memory card that can reach the opening movie without a prompt.
+The tool copies the card into a separate directory for each stage.
+
+```sh
+bash tools/render_stages.sh "/path/to/GALE01.iso" build/melee/host/data/profiles/00000001/memcard_a.raw
+```
+
+The renderer runs offline and captures 29 VS stages without players or
+HUD. It uses the original fixed camera with framing adjustments for the
+landscape cards. The six voting stages are 960×540. Other stages use
+640×360. Offline replacement uses a center crop at the original tile
+aspect ratio. This changes the artwork only, leaving unlock requirements,
+selection borders and the random tile under the game's control.
+
+Copy `build/maps/stage-previews-v1.bgra` (33,638,408 bytes) to the PS5
+data path above and relaunch. The generated file contains disc-derived
+images. Keep it local and out of packages, Git and public releases.

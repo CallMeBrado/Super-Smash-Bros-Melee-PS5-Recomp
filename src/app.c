@@ -5,6 +5,7 @@
 #ifdef MELEE_ONLINE
 #include "arena/arena.h"
 #include "arena/art.h"
+#include "arena/stages.h"
 #endif
 #include "reports.h"
 #include "setup.h"
@@ -123,6 +124,9 @@ static void boot(void)
     apply_options();
     app.ui.pack_installed=guest_texture_pack(app.data,app.ui.hd_textures)!=0;
     app.ui.pack_active=app.ui.pack_installed && app.ui.hd_textures;
+#ifdef MELEE_ONLINE
+    if (arena_stages_init(app.data)) record("Stage previews ready");
+#endif
     int result=guest_boot(app.image,app.data,app.stats.active_height,app.ui.widescreen,app.user);
     if (result<0) {
         fail(result==GUEST_SAVE_FAILED ? "Unable to open the memory card. Check storage and backups."

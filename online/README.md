@@ -46,8 +46,10 @@ Circle exits the results screen early.
 The online screens use PlayStation input symbols. The port reads fighter
 portraits, character tiles, stock icons and stage thumbnails directly
 from the installed GALE01 revision 2 disc. No separate art pack is needed.
-Without the artwork the menu falls back to text. The disc's original
-low-resolution thumbnails are enlarged to fit the menu.
+If present, [local stage renders](../games/melee/README.md#local-stage-previews)
+replace the disc thumbnails for both online and offline selection. Without
+a cache the menu displays the original disc thumbnails. Text labels remain
+available even if the artwork cannot be loaded.
 
 Opening an online page pauses the underlying game and hides its FPS and
 debug overlays. They resume during fights. The player and team indicator

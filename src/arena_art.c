@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "arena/art.h"
+#include "arena/stages.h"
 #include <stdbool.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -134,6 +135,8 @@ const uint32_t *arena_stock_icon(int id,int *w,int *h) {
 
 const uint32_t *arena_stage_image(int id,int *w,int *h) {
     const Art *a=atomic_load(&cache);
+    const uint32_t *hd=arena_stage_hd(id,w,h);
+    if (hd) return hd;
     if (a) for (unsigned i=0;i<STAGES;i++) if (maps[i].id==id)
         return image(a->stages[i],maps[i].w,maps[i].h,w,h);
     return image(NULL,0,0,w,h);

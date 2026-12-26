@@ -377,8 +377,8 @@ static void intermission(Canvas c,const ArenaView *v)
     bool error=v->screen==ARENA_ERROR,loading=v->screen==ARENA_LOAD;
     wireframe(c,v,error?"Online Play":loading?"Melee":"Matchmaking");
     if (loading && v->stage) {
-        metal(c,746,213,428,369,9,0xffafc8ff);
-        picture_blit(c,arena_stage_image,v->stage,758,225,404,345);
+        metal(c,640,213,640,369,9,0xffafc8ff);
+        picture_blit(c,arena_stage_image,v->stage,652,225,616,345);
         headline(c,960,666,59,1298,16,white,mist,arena_stage(v->stage));
     } else if (!error) {
         player_panel(c,817,247,286,350,0,v->pick);

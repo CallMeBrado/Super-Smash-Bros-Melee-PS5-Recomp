@@ -166,6 +166,8 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
         lang = ['-std=c++20', '-fno-exceptions', '-fno-rtti'] if p.suffix == '.cpp' else ['-std=gnu11']
         cmd = [*cc, *flags, *lang]
         changed = max(guest_stamp if p.parent == gen else stamp, p.stat().st_mtime_ns)
+        if slug=='melee' and p==texture:
+            cmd.append('-DMELEE_STAGE_HD')
         if ps5 and slug=='melee' and p in (Path('platform/ps5.c'), Path('guest/bridge.cpp'), adapter/'arena.cpp',
                                            Path('src/arena_client.c'),Path('src/arena_art.c'),Path('src/https_post.c'),Path('src/app.c'),Path('src/ui.c')):
             cmd += ['-DMELEE_ONLINE']

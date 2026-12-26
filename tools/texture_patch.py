@@ -15,7 +15,8 @@ def generate(output):
             raise SystemExit(f"Unexpected GX texture source near {old!r}. Check the pinned revision.")
         code = code.replace(old, new)
 
-    patch('#include "../runtime.h"', '#include "runtime.h"\n#include "texnames.h"')
+    patch('#include "../runtime.h"', '#include "runtime.h"\n#include "texnames.h"'
+          '\n#ifdef MELEE_STAGE_HD\n#include "stage_tiles.h"\n#endif')
     for name in ("gx.h", "texture.h", "render.h"):
         patch(f'#include "{name}"', f'#include "gx/{name}"')
     # At this point src has advanced past the last mip. Only run on a
@@ -27,6 +28,9 @@ def generate(output):
                              pal, tlut_entries))
             hd::replace(*td, stem);
     }
+#ifdef MELEE_STAGE_HD
+    melee::stage_tile(*td, p);
+#endif
 """ + anchor)
 
     output.parent.mkdir(parents=True, exist_ok=True)
