@@ -44,12 +44,32 @@ def summarize(windows):
                 peak=max(r['max_us'] for r,_ in windows)/1000)
 
 
+def presentation(windows):
+    """Each swap shows an original, an extra geometry pass, or a repeat."""
+    sec=sum(r['window_us'] for r,_ in windows)/1e6
+    gx=sum(r['gx'] for r,_ in windows)
+    added=sum(r.get('midpoints',0) for r,_ in windows)
+    output=sum(r['output'] for r,_ in windows)
+    return dict(output=output/sec, rendered=(gx+added)/sec, added=added/sec,
+                repeats=(output-gx-added)/sec,
+                minimum=min((r['gx']+r.get('midpoints',0))*1e6/r['window_us'] for r,_ in windows))
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('csv', type=Path,nargs='+')
-    for path in parser.parse_args().csv:
+    parser.add_argument('--display', action='store_true', help='Separate game, extra geometry and repeated frames')
+    parser.add_argument('--playing', action='store_true', help='Exclude windows with a stationary match counter')
+    args=parser.parse_args()
+    for path in args.csv:
         print(path)
         for label,items,ending in fights(parse(path)):
+            if args.playing:
+                items=[item for item in items if item[1]>0]
             print(label,ending, ('{seconds:.1f}s {fps:.2f} FPS, VI {vi:.2f} Hz, simulation {simulation:.2f}/s, '
                 'slowest window {low:.2f} FPS, {long} gaps >25 ms, max {peak:.1f} ms').format(**summarize(items))
                  if items else 'no complete windows')
+            if args.display and items:
+                print(('  {output:.2f} swaps/s, {rendered:.2f} rendered FPS including '
+                       '{added:.2f} interpolated/s, {repeats:.2f} repeats/s, '
+                       'minimum {minimum:.2f} rendered FPS').format(**presentation(items)))

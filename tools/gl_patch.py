@@ -172,6 +172,17 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
             }
             draw_cmd(b,run);
             ++gl_render::work.draws;""")
+    # The endpoint uses the same textures and draw order as the extra
+    # pass. Retire and upload resources only once per incoming batch.
+    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#ifdef MELEE_TEST_120\nnamespace interp { extern bool replay; }\n#endif')
+    patch('        g_render_frame++;', """#ifdef MELEE_TEST_120
+        if (!interp::replay) {
+#endif
+        g_render_frame++;""")
+    patch('        g_vertex_set = (g_vertex_set + 1) % kVertexRing;', """#ifdef MELEE_TEST_120
+        }
+#endif
+        g_vertex_set = (g_vertex_set + 1) % kVertexRing;""")
     write_changed(Path(source), code)
 
     # New profiles start with an empty cache. A title can supply a local

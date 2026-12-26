@@ -7,6 +7,9 @@ mkdir -p build/check .local/tmp
 export TMPDIR="$PWD/.local/tmp" PYTHONDONTWRITEBYTECODE=1
 . tests/egl.sh
 python3 -B tests/melee_perf_test.py
+clang++ -std=c++20 -O2 -Wall -Wextra -Werror -I.local/gcn-recomp/runtime -Igames/melee/src \
+    -Itests/120hz tests/120hz/interpolate.cpp tests/120hz/matcher_test.cpp -o build/check/120hz
+build/check/120hz
 python3 -B build.py bench --seconds 6
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc -Iplatform -Ibuild/melee/gen \
     -DGCF_GUEST -DMELEE_WIDESCREEN tests/shell_test.c src/app.c src/ui.c src/reports.c \

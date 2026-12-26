@@ -7,11 +7,20 @@ extern uint64_t melee_scene(void);
  * rows. A physical button cancels scripted input for the rest of this run. */
 static struct {
     uint64_t start, end, window, last_frame;
-    unsigned gx, vi, count, gaps[256], swaps, worst_swap;
+    unsigned gx, vi, added, eligible, count, gaps[256], swaps, worst_swap;
     unsigned draw, slow, frames, events, read_pending, captured;
     struct { unsigned first,last,buttons,lx,ly; } event[32];
     int active, scripted;
 } bench;
+
+#ifdef MELEE_TEST_120
+int melee_test_enabled(void) { return bench.active; }
+extern unsigned melee_midpoints(void);
+extern unsigned melee_eligible(void);
+#else
+static unsigned melee_midpoints(void) { return 0; }
+static unsigned melee_eligible(void) { return 0; }
+#endif
 
 static void benchmark_start(int enabled)
 {
@@ -42,7 +51,7 @@ static void benchmark_start(int enabled)
     if (unlink(DATA_DIR "/benchmark.once") || duration<5 || duration>300) return;
     f=fopen(DATA_DIR "/perf.csv","w");
     if (!f) return;
-    fprintf(f,"elapsed_us,window_us,gx,vi,output,last_frame,p50_us,p95_us,p99_us,max_us,over25,max_draw_us,max_swap_us,capture,major,minor,match_frame\n");
+    fprintf(f,"elapsed_us,window_us,gx,vi,output,last_frame,p50_us,p95_us,p99_us,max_us,over25,max_draw_us,max_swap_us,capture,major,minor,match_frame,midpoints,eligible\n");
     fclose(f);
     bench.window=bench.start=time_us();
     bench.end=bench.start+duration*1000000ULL;
@@ -82,14 +91,15 @@ static void benchmark_frame(uint64_t before,uint64_t rendered,uint64_t swapped)
 {
     if (!bench.active) return;
     unsigned n=guest_presented();
-    if (n!=bench.frames) {
+    unsigned added=melee_midpoints(), eligible=melee_eligible();
+    if (n+added!=bench.frames) {
         if (bench.last_frame && bench.count<256) {
             unsigned dt=(unsigned)(swapped-bench.last_frame);
             bench.gaps[bench.count++]=dt;
             if (dt>25000) bench.slow++;
         }
         bench.last_frame=swapped;
-        bench.frames=n;
+        bench.frames=n+added;
     }
     bench.swaps++;
     if (rendered-before>bench.draw) bench.draw=(unsigned)(rendered-before);
@@ -100,16 +110,19 @@ static void benchmark_frame(uint64_t before,uint64_t rendered,uint64_t swapped)
     FILE *f=fopen(DATA_DIR "/perf.csv","a");
     if (f) {
         uint64_t state=melee_scene();
-        fprintf(f,"%llu,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x,%02x,%u\n",
+        fprintf(f,"%llu,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x,%02x,%u,%u,%u\n",
                 (unsigned long long)(swapped-bench.start),(unsigned long long)(swapped-bench.window),
                 n-bench.gx,vi-bench.vi,bench.swaps,n,benchmark_quantile(50),benchmark_quantile(95),
                 benchmark_quantile(99),benchmark_quantile(100),bench.slow,bench.draw,bench.worst_swap,bench.captured,
-                (unsigned)(state>>40),(unsigned)(state>>32)&255,(unsigned)state);
+                (unsigned)(state>>40),(unsigned)(state>>32)&255,(unsigned)state,
+                added-bench.added,eligible-bench.eligible);
         fclose(f);
     }
     bench.window=swapped;
     bench.vi=vi;
     bench.gx=n;
+    bench.added=added;
+    bench.eligible=eligible;
     bench.count=bench.slow=bench.swaps=bench.draw=bench.worst_swap=bench.captured=0;
     if (swapped>=bench.end) {
         bench.active=0;

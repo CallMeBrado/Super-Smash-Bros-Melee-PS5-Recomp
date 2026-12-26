@@ -16,6 +16,16 @@
 #include <atomic>
 #include <cstdio>
 
+#ifdef MELEE_TEST_120
+#include "pairs.h"
+namespace interp {
+bool replay=false;
+static Pairs pairs;
+}
+extern "C" unsigned melee_midpoints() { return interp::pairs.added; }
+extern "C" unsigned melee_eligible() { return interp::pairs.eligible; }
+#endif
+
 uint32_t boot_load(const char *);
 extern std::atomic<uint32_t> g_vi_retrace_count;
 
@@ -99,6 +109,20 @@ FrameLayout guest_update(const AppPad pads[4],uint32_t *,int,int aa,int sharpnes
 #ifdef __PROSPERO__
     if (presented && app_target_fps()==60) wait_ms=7;
 #endif
+#ifdef MELEE_TEST_120
+    auto &pair=interp::pairs;
+    const bool smooth=melee_test_enabled() && gl_display_refresh()>=120 && app_target_fps()==120;
+    if (pair.endpoint) {
+        interp::replay=true;
+        const bool complete=gl_render::submit(*pair.endpoint);
+        interp::replay=false;
+        if (complete) ++presented;
+        pair.previous=std::move(pair.endpoint);
+        if (presented) gl_display_game(gl_render::texture(),front_wide,aa,sharpness);
+        return front_wide ? FRAME_WIDE : FRAME_STANDARD;
+    }
+    if (smooth && presented) wait_ms=2;
+#endif
     for (int i=0;i<8;++i) {
         auto batch=gx::take_batch(wait_ms);
         wait_ms=0;
@@ -109,7 +133,25 @@ FrameLayout guest_update(const AppPad pads[4],uint32_t *,int,int aa,int sharpnes
 #else
         const bool expanded=wide;
 #endif
+#ifdef MELEE_TEST_120
+        const bool eligible=smooth && interp::safe(*batch);
+        if (eligible && pair.plan(*batch,expanded)) {
+            pair.mid.packed.swap(batch->packed);
+            const bool drawn=gl_render::submit(*batch);
+            pair.mid.packed.swap(batch->packed);
+            if (drawn) {
+                ++pair.added;
+                pair.endpoint=std::move(batch);
+                front_wide=expanded;
+                break;
+            }
+        }
+        pair.previous.reset();
+#endif
         if (gl_render::submit(*batch)) {
+#ifdef MELEE_TEST_120
+            if (eligible) pair.previous=std::move(batch);
+#endif
             front_wide=expanded;
             ++presented;
             break;
@@ -119,6 +161,10 @@ FrameLayout guest_update(const AppPad pads[4],uint32_t *,int,int aa,int sharpnes
     return front_wide ? FRAME_WIDE : FRAME_STANDARD;
 }
 void guest_shutdown() {
+#ifdef MELEE_TEST_120
+    interp::pairs.previous.reset();
+    interp::pairs.endpoint.reset();
+#endif
     if (started) {
         threads_request_quit();
         audio_close();

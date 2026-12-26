@@ -93,7 +93,7 @@ def toolchain():
     return opts, zig, sdk
 
 
-def build(slug, cfg, gen, target, jobs, *, benchmark=False):
+def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
     ps5 = target == 'ps5'
     adapter = Path('games')/slug/'src'
     out = gen.parent/target
@@ -152,6 +152,10 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False):
     if ps5:
         units.append(Path('platform/gcn_system.cpp'))
     shell += [s for s in sorted(adapter.rglob('*')) if s.suffix in ('.cpp','.c')]
+    experiment = Path('tests/120hz')
+    if test_120:
+        game.require(ps5 and slug=='melee' and benchmark, '120 Hz test requires a Melee PS5 benchmark')
+        shell.append(experiment/'interpolate.cpp')
     headers = [p for d in (gen, RT, Path('src'), Path('guest'), Path('platform'), adapter, gl)
                for p in d.rglob('*') if p.suffix in ('.h', '.hpp', '.inc')]
     stamp = max(p.stat().st_mtime_ns for p in headers)
@@ -175,6 +179,10 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False):
             cmd.append('-DMELEE_REALTIME')
         if ps5 and slug=='melee' and p in (Path('platform/ps5.c'),Path('platform/gcn_system.cpp'),adapter/'scene.cpp') and benchmark:
             cmd.append('-DMELEE_BENCH')
+        if test_120 and p in (Path('platform/ps5.c'), Path('guest/bridge.cpp'), gl/'gx_gl.cpp',
+                              experiment/'interpolate.cpp'):
+            cmd += ['-DMELEE_TEST_120', '-I'+str(experiment)]
+            changed = max(changed, *(h.stat().st_mtime_ns for h in experiment.glob('*.h')))
         if ps5 and p.parent in (gen,out/'jumps'):
             cmd.append('-Wno-unreachable-code-generic-assoc')
         if p.name == 'raster.cpp' and avx:

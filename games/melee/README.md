@@ -13,7 +13,7 @@ of the 16:9 view. Shadow maps and other small offscreen passes keep their
 own coordinate systems. The game still uses its original camera logic
 and combat boundaries.
 
-Only builds compiled with `--benchmark` include the test harness. When
+Builds compiled with `--benchmark` or `--test-120` include the test harness. When
 reporting is off, place a `benchmark.once` file in `/data/gcf-ppsa98994/`
 before launch. For a measurement with real input, use a single line such
 as `120` for a two-minute run. Duration must be 5–300 seconds.
@@ -35,7 +35,7 @@ Host input scripts for `build.py bench --input` use milliseconds relative
 to the first GX frame, a hexadecimal mask, and optionally six decimal bytes
 for left X/Y, right X/Y and L2/R2. Add a later zero-mask row to release.
 
-The final columns record the guest scene at GXCopyDisp and, when relevant,
+The scene columns record the guest scene at GXCopyDisp and, when relevant,
 the match controller's frame count. Both scene fields are hexadecimal.
 
 | Major / minor | Scene |
@@ -84,3 +84,52 @@ heavier four-player frames. It does not change the 59.94 Hz VI target,
 the wall-clock pace or the game's frame step. Benchmark builds also log
 guest return addresses and registers to `fatal.txt` on runtime errors.
 Keep these logs on the development machine.
+
+## 120 Hz experiment
+
+Measure a baseline with `python -B build.py build melee --benchmark`.
+For the interpolation experiment, use `python -B build.py build melee --test-120`.
+Both commands use the usual local package path. Set `frame_cap = 120`
+before launching and check the actual refresh in `platform.log`. The
+experimental path runs only during a timed benchmark at 120 Hz with
+the 120 cap. The normal package keeps the original game timing and renderer.
+
+The experiment adapts the Double Dash PS5 vertex matcher to Melee's stage
+projection. It keeps the previous batch long enough to match geometry,
+draws intermediate positions and then draws the original frame. It skips
+unsafe copies, unmatched views and late pairs. It leaves the HUD and
+unmatched objects at their original cadence. The extra presentation can
+delay an original frame by a refresh. Input latency and visual artifacts
+need separate tests.
+
+Use `python -B tools/melee_stats.py --display --playing path/to/perf.csv`.
+`gx` counts original game frames, `midpoints` counts drawn intermediate
+frames, `eligible` counts candidates and `output` counts all swaps.
+Rendered FPS counts game frames plus intermediate frames. The difference
+between swaps and rendered frames is repeats. The in-game GX counter
+continues to show the game's frame rate. The frame-time columns measure
+the time between rendered images. A one-second sample can contain both
+gameplay and a transition. `--playing` excludes samples in which the
+match counter does not advance.
+
+### Initial PS5 measurements
+
+The console negotiated 120 Hz at both resolutions. Without interpolation,
+the two 4K exhibition fights averaged 59.94 original game frames per
+second, with 118.93 and 119.56 buffer swaps per second. Repeated frames
+accounted for the difference.
+
+| Experimental test | Sample | Original FPS | Added FPS | Rendered FPS | Lowest full window |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4K scripted Classic | 66.1 s | 59.94 | 59.53 | 119.47 | 116.90 |
+| 4K exhibition A | 19.1 s | 55.40 | 27.62 | 83.02 | 77.75 |
+| 4K exhibition B | 19.1 s | 59.96 | 55.98 | 115.94 | 101.61 |
+| 1440p exhibition A | 19.0 s | 59.94 | 56.58 | 116.52 | 110.77 |
+| 1440p exhibition B | 19.1 s | 59.94 | 52.55 | 112.49 | 104.33 |
+
+These were widescreen tests with cached shaders and no captures. Classic
+was sampled mid-round. Exhibition lineups and stages can vary between
+runs. The match counter averaged 59.76 to 60.02 steps per second, even
+in the 4K run where original frame delivery fell to 55.40 FPS. This checks
+game speed only. Frame-perfect input timing, motion accuracy and
+competitive parity remain unverified.

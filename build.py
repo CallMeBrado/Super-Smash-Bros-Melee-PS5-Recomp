@@ -98,6 +98,7 @@ def main():
             child.add_argument('--name', required=True)
             child.add_argument('--title-id', required=True, help='Unique PPSA plus five digits')
         if command=='build':
+            child.add_argument('--test-120', action='store_true', help='Melee only: benchmark with experimental geometry interpolation')
             child.add_argument('--benchmark', action='store_true', help='Include the local Melee profiling harness')
         if command in ('build', 'smoke'):
             child.add_argument('-j', '--jobs', type=int, default=min(8, os.cpu_count() or 1))
@@ -167,7 +168,10 @@ def main():
         compiler.run(exe, iso, data, *([exe.parent/'frame.ppm'] if args.capture else []), timeout=35)
     else:
         compiler.run(sys.executable, '-B', 'tools/embed_setup.py', '--check')
-        signed, libc = compiler.build(slug, cfg, gen, 'ps5', args.jobs, benchmark=args.benchmark)
+        if args.test_120:
+            game.require(slug=='melee', '--test-120 requires Melee')
+        signed, libc = compiler.build(slug, cfg, gen, 'ps5', args.jobs,
+                                      benchmark=args.benchmark or args.test_120, test_120=args.test_120)
         pack.publish(slug, cfg, signed, libc)
 
 
