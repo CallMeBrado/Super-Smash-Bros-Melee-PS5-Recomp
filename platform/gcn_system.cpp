@@ -2,6 +2,9 @@
 // PS5 host services for gcn-recomp. No POSIX crash handler or process relaunch.
 #include "platform.h"
 #include "game_config.h"
+#ifdef MELEE_BENCH
+#include "runtime.h"
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -68,6 +71,19 @@ bool plat_commit(void *p, size_t size) {
 void plat_record_fatal(const char *msg) {
     if (auto f = fopen(GCF_DATA_DIR "/fatal.txt", "w")) {
         fprintf(f, "%s\n", msg);
+#ifdef MELEE_BENCH
+        if (auto *cpu=cpu_current()) {
+            fprintf(f, "lr=%08x ctr=%08x msr=%08x\n",cpu->lr,cpu->ctr,cpu->msr);
+            for (unsigned i=0;i<32;i++)
+                fprintf(f,"r%u=%08x%c",i,cpu->r[i],i%4==3?'\n':' ');
+            for (uint32_t sp=cpu->r[1],i=0;i<28 && !(sp&3) && sp>=0x80000000 && sp<0x817ffff8;++i) {
+                fprintf(f,"%08x: %08x\n",sp,mem_r32(sp+4));
+                uint32_t next=mem_r32(sp);
+                if (next<=sp) break;
+                sp=next;
+            }
+        }
+#endif
         fclose(f);
     }
 }

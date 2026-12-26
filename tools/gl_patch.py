@@ -148,8 +148,30 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
     # letterboxes exactly once. Retain GX's source rect and XFB assembly.
     patch('    int vw = w, vh = w * 3 / 4;\n    if (vh > h) { vh = h; vw = h * 4 / 3; }',
           '    int vw = w, vh = h;')
-    patch('            draw_cmd(b, c);',
-          '            draw_cmd(b, c);\n            ++gl_render::work.draws;')
+    # One draw can cover contiguous whole triangle lists with identical
+    # state and vertex base. Do not collapse z-freeze setup, strips, copy
+    # barriers or instrumented draws. Keep the original command stream intact.
+    patch('    if (!again) {', """    bool combine=!again && !leave_out && g_hide.empty() &&
+                 !getenv("GCN_DRAWLOG") && !getenv("GCN_DRAWLOG_COPY") &&
+                 !getenv("GCN_DRAW_SKIP") && !getenv("GCN_PIXEL");
+    for (const auto &state:b.states)
+        if (state.bp[0] & (1u<<19)) { combine=false; break; }
+    if (!again) {""")
+    patch('            if (!zfreeze) zfreeze_plane(b, c, g_zplane);',
+          '            if (!combine && !zfreeze) zfreeze_plane(b, c, g_zplane);')
+    patch('            draw_cmd(b, c);', """            Cmd run=c;
+            if (combine && !c.prim && c.count%3==0) {
+                while (ci+1<b.cmds.size()) {
+                    const auto &next=b.cmds[ci+1];
+                    if (next.type!=CmdType::Draw || next.prim || next.count%3 ||
+                        next.state!=c.state || next.base_vertex!=c.base_vertex ||
+                        next.first!=run.first+run.count) break;
+                    run.count+=next.count;
+                    ++ci;
+                }
+            }
+            draw_cmd(b,run);
+            ++gl_render::work.draws;""")
     write_changed(Path(source), code)
 
     # New profiles start with an empty cache. A title can supply a local

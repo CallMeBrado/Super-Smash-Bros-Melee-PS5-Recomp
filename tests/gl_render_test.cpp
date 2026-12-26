@@ -230,6 +230,17 @@ int main(int argc,char **argv) {
     const int limit=gl_render::anisotropy_limit();
     assert(limit>=1 && limit<=16);
     auto full=display(480,0x1000,0);
+    // Contiguous triangle lists can share one draw. A new state ID is
+    // a hard barrier, even when the current state data happens to match.
+    full.cmds[0].count=3;
+    auto second=full.cmds[0];
+    second.first=3;
+    full.cmds.insert(full.cmds.begin()+1,second);
+    full.states.resize(2, full.states[0]);
+    full.cmds[1].state=1;
+    assert(gl_render::submit(full));
+    assert(gl_render::stats().draws==2);
+    full.cmds[1].state=0;
     assert(gl_render::submit(full));
     assert(gl_render::stats().draws==1);
     const auto tex=gl_render::texture();
@@ -242,6 +253,7 @@ int main(int argc,char **argv) {
     gl_display_game(tex,0,1,1);
     assert(read(w/2,h/2)==0xff);
     assert(read(w/8-2,h/2)==0 && read(w/8+2,h/2)==0xff);
+    assert(read(w-w/8+2,h/2)==0 && read(w-w/8-2,h/2)==0xff);
     std::vector<uint32_t> ui(1920*1080,0xff00ff00);
     gl_display_overlay(ui.data(),0,0,120,120);
     assert(read(11,h-11)==0xff00);

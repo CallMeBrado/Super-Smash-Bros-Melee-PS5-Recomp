@@ -20,7 +20,7 @@ The tested configuration uses the **Pokopia PS5 Builder toolchain v1** and Zig 0
 | Path | Contents |
 | --- | --- |
 | `.local/zig/` | `zig.exe` with its matching `lib/` |
-| `.local/toolchain/sdk/target/` | Homebrew C/C++ headers, libraries and stubs |
+| `.local/toolchain/sdk/target/` | Homebrew C/C++ headers, libraries and stubs, including `lib/libc.a` with `_setjmp.o` |
 | `.local/toolchain/vk/` | `native/`, `libc.prx` and `ps5-pie-unwind.ld` |
 | `.local/toolchain/` | `ps5-native-tool.exe`, `link-recipe.json`, `radv-platform-local.map` and `libclang_rt.builtins-x86_64.a` |
 

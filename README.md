@@ -4,6 +4,31 @@ Experimental native homebrew build using the GameCube PS5 Recomp Framework
 at revision 1126ab9. This port targets the North American GALE01 revision 2
 disc only. The ISO and translated game code stay local.
 
+## PS5 results
+
+On a 60 Hz display, the test console rendered the original 4:3 picture at
+2880 × 2160 inside a 3840 × 2160 output. With a warmed shader cache,
+a scripted Classic fight averaged **59.93 FPS** over 76.1 seconds.
+The slowest measured second was 58.96 FPS. Four frame intervals exceeded
+25 ms and the longest was 32.5 ms. Video retraces averaged 59.94 Hz.
+
+| Test | Measured gameplay | Average GX FPS | Longest frame interval |
+| --- | ---: | ---: | ---: |
+| 1440p exhibition A | 19.0 s | 59.83 | 35.1 ms |
+| 1440p exhibition B | 19.0 s | 59.94 | 19.0 ms |
+| 2160p exhibition A | 19.0 s | 59.94 | 23.2 ms |
+| 2160p exhibition B | 19.0 s | 59.94 | 22.8 ms |
+| 2160p Classic, first round | 76.1 s | 59.93 | 32.5 ms |
+
+Both automatic fights completed at each resolution. Classic was a
+controller-scripted sample of Fox versus Yoshi. Recording ended mid-round.
+The measurements count GX frames, excluding setup, scene transitions
+and diagnostic captures. First-time shader compilation and menu changes
+can hitch. One gameplay capture caused a 50 ms frame. Earlier builds
+exited when a stage callback restored guest registers without unwinding
+its native callers. The fixed build passed the callback test and these
+console samples. Long sessions and other stages remain unverified.
+
 ## Build on Windows
 
 Place your uncompressed ISO at the root of this folder. Stage the PS5
@@ -33,7 +58,7 @@ Use `python -B build.py build melee --benchmark` to include the local console
 recorder. See [Melee controls and profiling](games/melee/README.md).
 For a diagnostic run under Linux or WSL with the [EGL dependencies](docs/setup.md),
 run `python3 -B build.py bench --seconds 30 --height 480 --snapshots 3,15,29`.
-Omit screenshots and sampling for timings. The console and host have separate
+Omit screenshots and sampling for timings. To test the translated stage callback, sector saves and rendering, run `sh tests/check_melee.sh` with Clang, LLD, EGL and the original ISO available. The console and host have separate
 memory cards. Keep the original guest clock for all measurements.
 
 The [framework notes](docs/framework.md) describe the shared code, licenses

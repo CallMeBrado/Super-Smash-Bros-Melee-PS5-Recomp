@@ -125,7 +125,7 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False):
               '-fno-stack-protector', '-fno-plt', '-femulated-tls', '-fdenormal-fp-math=ieee',
               '-march=znver2', '-fPIC', '-funwind-tables']
         flags += ['-D__ORBIS__', '-D__PROSPERO__', '-D_BSD_SOURCE=1', '-D_XOPEN_SOURCE=700',
-                  '-D_setjmp=setjmp', '-D_longjmp=longjmp', '-DEGL_NO_PLATFORM_SPECIFIC_TYPES',
+                  '-DEGL_NO_PLATFORM_SPECIFIC_TYPES',
                   '-I'+str(GL/'include')]
         ar = [zig, 'ar']
         skip.add('platform')
@@ -143,6 +143,9 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False):
         card = card_device(out)
     overrides = {RT/'hw/memcard.cpp': card, RT/'gx/texture.cpp': texture}
     units = [gen/s for s in generated]
+    if slug == 'melee':
+        from tools import melee_jumps
+        units = melee_jumps.bind(units, out)
     units += [overrides.get(p,p) for p in sorted(RT.rglob('*.cpp')) if p.stem not in skip]
     units += [*sorted(Path('guest').glob('*.cpp')), gl/'gx_gl.cpp', RT/'gx/shadergen.cpp',
               RT/'gx/glad/src/gl.c', Path('platform/gcn_sound.cpp')]
@@ -166,9 +169,11 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False):
         if ps5 and p in (Path('src/https_post.c'), Path('src/reports.c')):
             cmd += ['-DGCF_HTTPS', '-I'+str(roots), *secure_transport.flags()]
             changed = max(changed, tls_stamp)
-        if ps5 and slug=='melee' and p in (Path('platform/ps5.c'),adapter/'scene.cpp') and benchmark:
+        if slug=='melee' and p==Path('guest/bridge.cpp'):
+            cmd.append('-DMELEE_REALTIME')
+        if ps5 and slug=='melee' and p in (Path('platform/ps5.c'),Path('platform/gcn_system.cpp'),adapter/'scene.cpp') and benchmark:
             cmd.append('-DMELEE_BENCH')
-        if ps5 and p.parent == gen:
+        if ps5 and p.parent in (gen,out/'jumps'):
             cmd.append('-Wno-unreachable-code-generic-assoc')
         if p.name == 'raster.cpp' and avx:
             cmd.append('-mavx2')
@@ -199,7 +204,7 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False):
     wraps = [f'--wrap=fn_{addr:08X}' for addr in cfg.get('wrap', [])]
     if ps5:
         if benchmark and slug=='melee':
-            wraps.extend(['--wrap=fn_8033DB4C','--wrap=call_indirect'])
+            wraps.append('--wrap=fn_8033DB4C')
         from tools import ps5 as native_link
         return native_link.link(out, cfg, opts, zig, sdk, inputs, archive, wraps, tls)
     exe = out/'smoke'

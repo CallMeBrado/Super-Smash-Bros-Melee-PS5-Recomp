@@ -10,7 +10,7 @@ before launch. For a measurement with real input, use a single line such
 as `120` for a two-minute run. Duration must be 5–300 seconds.
 
 Optional additional lines hold the first and last rendered frame numbers
-and a hexadecimal DualSense mask, separated by spaces. For example,
+and a hexadecimal DualSense mask, optionally followed by the left stick X/Y bytes (128 centered), separated by spaces. For example,
 `130 140 4000` presses Cross from frame 130 through 140. Only use scripts
 on a test card since they can select menu actions. Physical button input
 or a left stick movement cancels automation.
@@ -34,6 +34,7 @@ the match controller's frame count. Both scene fields are hexadecimal.
 | 00 / 00 | Title |
 | 01 / 00 | Menu |
 | 02 / 00, 01, 02 | VS character select, stage select, fight |
+| 03 / 01 | Classic first fight |
 | 18 / 00 | Opening movie |
 | 18 / 01, 03 | CPU exhibition fights |
 | 18 / 02, 04, 05 | Title loop, tutorial, special movie |
@@ -42,3 +43,35 @@ the match controller's frame count. Both scene fields are hexadecimal.
 The match frame count is sampled on the guest thread. It can be a few
 frames ahead of display. Measure differences inside a scene and exclude
 the transition windows when comparing steady-state rates.
+
+To repeat the two automatic fights with an existing card, set the cap to
+60 and use the following contents in the one-shot file. It requests two
+minutes and presses Start during the opening. Stop the test if the
+first-run prompt is still visible. With a physical pad, leave the sticks
+centered and the buttons released.
+
+```text
+120
+180 194 8
+```
+
+Use `python -B tools/melee_stats.py path/to/perf.csv` on a local copy.
+The summary uses elapsed time. It excludes non-match rows, the first
+sample of each fight, windows shorter than 950 ms, and windows containing
+or immediately following a diagnostic capture. A cut-short segment does
+not count as a completed fight. Each run can pick different stages and
+fighters.
+
+For the Classic controller test, use the [sample input](../../tests/classic-input.txt)
+as the one-shot file. It expects a previous save, default controls, default
+menu selections, and the starting roster. It moves the cursor with the
+left stick, presses Cross and Start, then sends a few gameplay inputs.
+This can create progress on the active user's card. Check for scene 03/01
+before interpreting its measurements.
+
+The runtime charges one time-base tick per translated loop back edge for
+Melee. This leaves enough virtual CPU work between video interrupts for
+heavier four-player frames. It does not change the 59.94 Hz VI target,
+the wall-clock pace or the game's frame step. Benchmark builds also log
+guest return addresses and registers to `fatal.txt` on runtime errors.
+Keep these logs on the development machine.

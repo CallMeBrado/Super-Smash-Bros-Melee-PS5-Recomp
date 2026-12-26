@@ -39,6 +39,13 @@ def link(out, profile, cfg, zig, sdk, objects, guest, hooks, tls):
     tool = Path(cfg.get("native_tool", tc / "ps5-native-tool.exe"))
     recipe = json.loads(Path(cfg.get("link_recipe", tc / "link-recipe.json")).read_text())
     lib = sdk / "target/lib"
+    # The GCN scheduler uses mask-free _setjmp/_longjmp for cooperative
+    # context switches. Keep the buffer layout and implementation together
+    # by taking exactly that object from the matching homebrew SDK.
+    context = out / "_setjmp.o"
+    data = run(zig, "ar", "p", lib/"libc.a", "_setjmp.o", capture_output=True).stdout
+    require(data.startswith(b"\x7fELF"), "SDK libc.a is missing _setjmp.o")
+    context.write_bytes(data)
     gl = GL
     driver = ["-u", "ps5_agc_gate2_run", "-L", gl/"lib", gl/"lib/libPS5OpenGL.a"]
     stubs = [gl/"lib/libSceAgc.so", gl/"lib/libSceAgcDriver.so"]
@@ -51,7 +58,7 @@ def link(out, profile, cfg, zig, sdk, objects, guest, hooks, tls):
             "-mllvm", "-emulated-tls", "-T", cfg.get("vk_unwind_script", tc / "vk/ps5-pie-unwind.ld"),
             "-L", native, "-L", lib, *wraps, "--version-script", cfg.get("radv_local_map", tc / "radv-platform-local.map"),
             "--version-script", native / "app-symbols.map", "--exclude-libs=ALL",
-            "-e", "_start", "-o", linked, *objects, "--start-group",
+            "-e", "_start", "-o", linked, *objects, context, "--start-group",
             guest, tls, *driver, lib / "libc++.a", lib / "libc++abi.a", lib / "libunwind.a",
             cfg.get("builtins", tc / "libclang_rt.builtins-x86_64.a"), lib / "libps5platform.a",
             "--end-group", *stubs, "--as-needed", *sorted(lib.glob("*.so")), "--hash-style=gnu"]

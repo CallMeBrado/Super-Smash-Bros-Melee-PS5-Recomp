@@ -10,4 +10,4 @@ dol_sha256 = "dc21504513424350bda17a7c65e82371b45112a5dfc1e9f2749a8b7ab0eff646"
 
 # A, B, X, Y, Z, L, R, Start, Up, Right, Down, Left
 buttons = ["Cross", "Circle", "Square", "Triangle", "R1", "L2", "R2", "Options", "Up", "Right", "Down", "Left"]
-wrap = [0x8034056C]
+wrap = [0x8034056C, 0x80322840]

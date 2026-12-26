@@ -39,6 +39,12 @@ int guest_boot(const char *image,const char *data,int height,int widescreen,int3
     gl_render::set_anisotropy(filter);
     timing_init();
     clock_set_scale(1.0);
+#ifdef MELEE_REALTIME
+    // Heavy fights can exhaust the generic two-ticks-per-loop estimate
+    // before retrace. Charge one tick per back edge, keeping the VI rate,
+    // elapsed-time scale, frame step and every physics update unchanged.
+    clock_set_cpu_scale(2.0);
+#endif
     uint32_t entry=boot_load(image);
     if (entry!=GCF_ENTRY || !recomp_is_function(entry)) return -1;
     if (!save_card::ready()) return GUEST_SAVE_FAILED;
@@ -76,8 +82,16 @@ FrameLayout guest_update(const AppPad pads[4],uint32_t *,int,int aa,int sharpnes
     if (pads) guest_set_pads(pads);
     // Execute in order. A non-presenting batch can carry EFB writebacks,
     // texture retirement or the first section of a split display copy.
+    // A zero-time poll can replace a nearly ready GX frame with the last
+    // image for a whole 60 Hz scanout. Give the producer part of one refresh.
+    // Keep this off during boot, higher output rates and host diagnostics.
+    int wait_ms=0;
+#ifdef __PROSPERO__
+    if (presented && app_target_fps()==60) wait_ms=7;
+#endif
     for (int i=0;i<8;++i) {
-        auto batch=gx::take_batch(0);
+        auto batch=gx::take_batch(wait_ms);
+        wait_ms=0;
         if (i==0 || batch) gl_hd::pump(batch.get(),presented!=0);
         if (!batch) break;
         if (gl_render::submit(*batch)) {

@@ -3,13 +3,13 @@
 #include <unistd.h>
 extern uint64_t melee_scene(void);
 /* Local development harness. Opt in for one launch only with benchmark.once.
- * First line is a duration in seconds, then optional "first_GX last_GX mask"
+ * First line is a duration in seconds, then optional "first_GX last_GX mask [lx ly]"
  * rows. A physical button cancels scripted input for the rest of this run. */
 static struct {
     uint64_t start, end, window, last_frame;
     unsigned gx, vi, count, gaps[256], swaps, worst_swap;
     unsigned draw, slow, frames, events, read_pending, captured;
-    struct { unsigned first,last,buttons; } event[32];
+    struct { unsigned first,last,buttons,lx,ly; } event[32];
     int active, scripted;
 } bench;
 
@@ -19,10 +19,19 @@ static void benchmark_start(int enabled)
     FILE *f=fopen(DATA_DIR "/benchmark.once","r");
     if (!f) return;
     unsigned duration=0;
-    if (fscanf(f,"%u",&duration)==1 && duration>=5 && duration<=300) {
-        for (unsigned i=0;i<32;i++) {
-            unsigned a,b,buttons;
-            if (fscanf(f,"%u%u%x",&a,&b,&buttons)!=3 || !a || a>b || b-a>120 || buttons>65535) break;
+    char line[96];
+    if (fgets(line,sizeof line,f) && sscanf(line,"%u",&duration)==1 && duration>=5 && duration<=300) {
+        for (unsigned i=0;i<32 && fgets(line,sizeof line,f);i++) {
+            unsigned a,b,buttons,x=128,y=128;
+            char extra;
+            int fields=sscanf(line,"%u%u%x%u%u %c",&a,&b,&buttons,&x,&y,&extra);
+            if ((fields!=3 && fields!=5) || !a || a>b || b-a>120 || buttons>65535 ||
+                x>255 || y>255 || (i && a<=bench.event[i-1].last)) {
+                bench.events=0;
+                break;
+            }
+            bench.event[i].lx=x;
+            bench.event[i].ly=y;
             bench.event[i].first=a;
             bench.event[i].last=b;
             bench.event[i].buttons=buttons;
@@ -50,8 +59,11 @@ static int benchmark_pad(AppPad *pad)
     if (!pad->connected) *pad=(AppPad){0,128,128,128,128,0,0,1};
     unsigned n=guest_presented();
     for (unsigned i=0;i<bench.events;i++)
-        if (n>=bench.event[i].first && n<=bench.event[i].last)
+        if (n>=bench.event[i].first && n<=bench.event[i].last) {
             pad->buttons=bench.event[i].buttons;
+            pad->lx=(uint8_t)bench.event[i].lx;
+            pad->ly=(uint8_t)bench.event[i].ly;
+        }
     return 1;
 }
 
