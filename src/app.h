@@ -18,6 +18,7 @@ void app_save_user(int32_t user);
 void app_frame(uint32_t *pixels, int stride, uint64_t now_us, const AppPad pads[4]);
 void app_shutdown(void);
 int app_target_fps(void);
+int app_interpolation(void);
 /* Check after submitting a frame, before dismissing the system splash. */
 int app_launch_ready(void);
 #ifdef __cplusplus

@@ -8,7 +8,7 @@ out=build/gl-check
 export TMPDIR="$PWD/.local/tmp" EGL_PLATFORM=surfaceless MESA_SHADER_CACHE_DISABLE=true
 mkdir -p "$out" "$TMPDIR"
 rt=.local/gcn-recomp/runtime
-inc="-Isrc -Iplatform -Iguest -I$rt -I$rt/gx -I$rt/gx/glad/include -I$out"
+inc="-DMELEE_INTERPOLATION -Igames/melee/src -Isrc -Iplatform -Iguest -I$rt -I$rt/gx -I$rt/gx/glad/include -I$out"
 . tests/egl.sh
 python3 -B tools/gl_patch.py "$out/gx_gl.cpp" "$out/shader_keys.h"
 clang -std=gnu11 -O2 $inc -c "$rt/gx/glad/src/gl.c" -o "$out/gl.o"
@@ -21,3 +21,4 @@ cache="$out/cache-$$.bin"
 "$out/render" 480 "$cache"
 "$out/render" 1440 "$cache"
 "$out/render" 2160 "$cache"
+"$out/render" 2160 "$cache" native

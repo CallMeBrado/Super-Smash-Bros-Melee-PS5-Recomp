@@ -15,7 +15,36 @@ The change applies during gameplay and saves automatically. To start in
 4:3, set `widescreen = 0` in `port-settings.ini`. An existing settings
 file without that key uses 16:9.
 
-## PS5 widescreen results
+## Frame interpolation
+
+Hold the touchpad for one second and turn on **Graphics → Frame interpolation**.
+This selects a 120 FPS cap. Restart if the display is running at 60 Hz.
+The setting is off on a new install. A 60 Hz or lower cap disables it.
+The FPS counter includes interpolated images and excludes repeats. The
+debug overlay shows the original and extra rates separately.
+
+The renderer matches moving 3D geometry between game updates. It can
+skip an intermediate frame to prioritize game speed. Menus, movies and
+the HUD keep their original cadence. See the [controls and timing notes](games/melee/README.md)
+for latency and quality tradeoffs.
+
+### Four-player tests at 3840 × 2160 and 120 Hz
+
+| Exhibition | Original FPS | Interpolated per second | Rendered FPS | Lowest full second |
+| --- | ---: | ---: | ---: | ---: |
+| Fountain of Dreams, run 1 | 59.90 | 50.27 | 110.17 | 98.51 |
+| Second fight, run 1 | 59.94 | 58.99 | 118.93 | 114.80 |
+| Fountain of Dreams, run 2 | 59.30 | 43.20 | 102.51 | 80.64 |
+| Second fight, run 2 | 59.94 | 58.63 | 118.56 | 111.83 |
+
+The two runs used automatic four-fighter matches with cached shaders and
+no captures. Each sample covered about 19 seconds of gameplay. The
+first stage was requested in the benchmark. The game chose fighters and
+the second stage. The match counter advanced at 59.94–60.01 steps per
+second. Full-speed play can still have visible dips, especially during
+busy effects. The original 60 FPS option remains available.
+
+## Earlier 60 Hz widescreen results
 
 At 3840 × 2160 and 60 Hz, the following in-fight samples were measured
 with cached shaders. Classic used scripted input and recording ended mid-round.

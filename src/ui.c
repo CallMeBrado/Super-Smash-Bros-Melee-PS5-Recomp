@@ -24,13 +24,16 @@ enum {
     PAD_L1 = 0x400, PAD_R1 = 0x800, PAD_CIRCLE = 0x2000,
     PAD_CROSS = 0x4000, PAD_SQUARE = 0x8000, PAD_TOUCH = 0x100000
 };
-enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO,
+enum { CAP, RESOLUTION, WIDESCREEN, INTERPOLATION, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO,
        LOGS, UPLOAD, SHOTS, ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
        ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, CONTROLS, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION,
 #ifdef MELEE_WIDESCREEN
     WIDESCREEN,
+#endif
+#ifdef MELEE_INTERPOLATION
+    INTERPOLATION,
 #endif
     ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
 static const int picture_rows[] = {ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, CLOSE_MENU};
@@ -69,6 +72,10 @@ void ui_init(Ui *ui, const char *ini_path)
              .volume=100, .dead_zone=15, .sensitivity=100, .tune={.right_dead=15,.trigger=234}};
 #ifdef MELEE_WIDESCREEN
     ui->widescreen=1;
+#ifdef MELEE_TEST_DEFAULT
+    ui->interpolation=1;
+    ui->target_fps=120;
+#endif
 #endif
     Tuning *t=&ui->tune;
     memcpy(t->keys,default_keys,BIND_COUNT);
@@ -132,6 +139,9 @@ void ui_init(Ui *ui, const char *ini_path)
         if (n > 1) continue;
 #ifdef MELEE_WIDESCREEN
         if (!strcmp(key, "widescreen")) ui->widescreen=n;
+#ifdef MELEE_INTERPOLATION
+        if (!strcmp(key,"frame_interpolation")) ui->interpolation=n;
+#endif
 #endif
         if (!strcmp(key, "hd_textures")) ui->hd_textures=n;
         if (!strcmp(key, "fps_counter")) ui->show_fps=n;
@@ -140,6 +150,7 @@ void ui_init(Ui *ui, const char *ini_path)
     if (ferror(file)) bad_file=1;
     if (fclose(file) || bad_file) ui->anonymous_logs=0;
     if (!ui->anonymous_logs) ui->screenshots=0;
+    if (ui->target_fps!=120) ui->interpolation=0;
     unsigned used=0;
     for (int i=0;i<BIND_COUNT;i++) {
         if (used&(1u<<t->keys[i])) {memcpy(t->keys,default_keys,BIND_COUNT); break;}
@@ -173,6 +184,9 @@ static int save_settings(const Ui *ui)
         ui->anonymous_logs, ui->anonymous_logs && ui->screenshots);
 #ifdef MELEE_WIDESCREEN
     if (fprintf(file,"widescreen = %d\n",ui->widescreen)<0) written=-1;
+#endif
+#ifdef MELEE_INTERPOLATION
+    if (fprintf(file,"frame_interpolation = %d\n",ui->interpolation)<0) written=-1;
 #endif
     for (int i=0;i<BIND_COUNT;i++) if (fprintf(file,"%s = %u\n",bindings[i],t->keys[i])<0) written=-1;
     int ok = fclose(file) == 0 && written >= 0;
@@ -213,7 +227,14 @@ static void change(Ui *ui, int row, int step)
     case SWAP: t->swap_sticks=step ? !t->swap_sticks : 0; break;
     case RIGHT_DEAD: t->right_dead=adjust(t->right_dead,step,0,32,15); break;
     case TRIGGER: t->trigger=adjust(t->trigger,5*step,10,255,234); break;
-    case CAP: ui->target_fps = cycle(ui->target_fps, step, rates, COUNT(rates)); break;
+    case CAP:
+        ui->target_fps=cycle(ui->target_fps, step, rates, COUNT(rates));
+        if (ui->target_fps!=120) ui->interpolation=0;
+        break;
+    case INTERPOLATION:
+        ui->interpolation=!ui->interpolation;
+        if (ui->interpolation) ui->target_fps=120;
+        break;
     case RESOLUTION: ui->render_height = cycle(ui->render_height, step, heights, COUNT(heights)); break;
     case WIDESCREEN: ui->widescreen=!ui->widescreen; break;
     case ANTI_ALIASING: ui->anti_aliasing = (ui->anti_aliasing + step + COUNT(levels)) % COUNT(levels); break;
@@ -515,6 +536,7 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case RESPONSE: snprintf(s,len,"%d%%",ui->sensitivity); return s;
     case CAP: snprintf(s, len, "%d fps", ui->target_fps); return s;
     case RESOLUTION: snprintf(s, len, "%dp", ui->render_height); return s;
+    case INTERPOLATION: return ui->interpolation ? "On" : "Off";
     case WIDESCREEN: return ui->widescreen ? "On  16:9" : "Off  4:3";
     case ANTI_ALIASING: return levels[ui->anti_aliasing];
     case SHARPNESS: return levels[ui->sharpness];
@@ -562,7 +584,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
     enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
     static const char *const names[] = {
-        "Display cap", "Render resolution", "Widescreen", "Anti-aliasing", "Sharpness", "HD textures",
+        "Display cap", "Render resolution", "Widescreen", "Frame interpolation", "Anti-aliasing", "Sharpness", "HD textures",
         "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack", "Share game screenshots",
         "Anisotropic filtering", "Brightness", "Contrast", "Saturation",
         "Master volume", "Left stick dead zone", "Stick sensitivity",
@@ -594,10 +616,11 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         center(c,tx+71,TOP+145,19,ui->tab==i ? white : ink,tabs[i]);
     }
     int dense=row_counts[ui->tab]>6;
-    int row_h=dense ? 37 : 46;
-    int inset=dense ? 5 : 8;
+    int compact=row_counts[ui->tab]>7;
+    int row_h=compact ? 32 : dense ? 37 : 46;
+    int inset=compact ? 3 : dense ? 5 : 8;
     for (int i = 0; rows[ui->tab][i] != CLOSE_MENU; ++i) {
-        int row = rows[ui->tab][i], y = TOP + 184 + (row_h + 9) * i;
+        int row = rows[ui->tab][i], y = TOP + 184 + (row_h + (compact ? 7 : 9)) * i;
         int mid = y + row_h / 2;
         if (ui->row == i) rounded(c, X - 5, y - 5, ROW_W + 10, row_h + 10, 15, highlight);
         rounded(c, X, y, ROW_W, row_h, 10, 0xfff7f8fa);
@@ -625,6 +648,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
                          : selected==SHARPNESS ? "Makes fine details stand out. Changes apply immediately."
                          : selected==TEXTURES && !ui->pack_installed ? "Press Cross to upload a Dolphin texture ZIP from your browser."
                          : selected==TEXTURES ? "Restart to apply. To replace the pack, open the System tab."
+                         : selected==INTERPOLATION && ui->interpolation && refresh ? "Restart with a 120 Hz display to enable extra frames in fights."
+                         : selected==INTERPOLATION ? "Adds frames between game updates in fights. On sets the cap to 120."
                          : selected==WIDESCREEN ? "Shows more of the stage on both sides. Menus and movies stay 4:3."
                          : selected==RESOLUTION ? "Restart the game to apply a new render resolution."
                          : selected==CLOSE_MENU ? "Return to the game."
@@ -654,7 +679,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         center(c,WIDTH/2,TOP+492,18,band,"Controller adjustments apply to all players on this console.");
     } else {
         const char *help=selected==UPLOAD ? "Press Cross to upload a texture ZIP. Restart to apply."
-            : selected==COUNTER ? "Shows the number of new game frames drawn each second."
+            : selected==COUNTER ? "Counts game and interpolated frames. Repeated frames are excluded."
             : selected==DEBUG_INFO ? "Displays frame rates, render size, audio level and connected controllers."
             : selected==LOGS ? "Sends performance data to the maintainer. Off also stops screenshot sharing."
             : selected==SHOTS && !ui->anonymous_logs ? "Turn on anonymous logs first. Shared images may include player names."
@@ -692,9 +717,9 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
     UiPanels panels={0};
     Canvas c={pixels,stride};
     if (ui->open) panels.rects[panels.count++]=menu(c,ui,stats);
-    if (ui->show_fps && stats->gx_fps>0.f) {
+    if (ui->show_fps && stats->gx_fps+stats->generated_fps>0.f) {
         char fps[16];
-        snprintf(fps,sizeof fps,"FPS %.1f",stats->gx_fps);
+        snprintf(fps,sizeof fps,"FPS %.1f",stats->gx_fps+stats->generated_fps);
         UiRect r={WIDTH-EDGE-140,TOP,140,BAR};
         panels.rects[panels.count++]=r;
         hud_panel(c,r);
@@ -705,8 +730,8 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
         panels.rects[panels.count++]=r;
         hud_panel(c,r);
         char line[72];
-        snprintf(line,sizeof line,"%s   GAME %.1f FPS   VI %.1f Hz   OUT %.1f Hz",GCF_DISC_ID,
-                 stats->gx_fps,stats->sim_hz,stats->fps);
+        snprintf(line,sizeof line,"%s   GAME %.1f   INTERP %.1f   VI %.1f Hz   OUT %.1f Hz",GCF_DISC_ID,
+                 stats->gx_fps,stats->generated_fps,stats->sim_hz,stats->fps);
         label(c,r.x+8,r.y+13,14,white,line);
         snprintf(line,sizeof line,"%dp   DISPLAY %u Hz   AUDIO %s %u   PADS %c %c %c %c",
                  stats->active_height,stats->display_hz,stats->audio_active ? "peak" : "off",

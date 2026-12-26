@@ -2,6 +2,7 @@
 #pragma once
 #include <unistd.h>
 extern uint64_t melee_scene(void);
+extern void melee_test_stage(unsigned);
 /* Local development harness. Opt in for one launch only with benchmark.once.
  * First line is a duration in seconds, then optional "first_GX last_GX mask [lx ly]"
  * rows. A physical button cancels scripted input for the rest of this run. */
@@ -13,14 +14,7 @@ static struct {
     int active, scripted;
 } bench;
 
-#ifdef MELEE_TEST_120
-int melee_test_enabled(void) { return bench.active; }
-extern unsigned melee_midpoints(void);
 extern unsigned melee_eligible(void);
-#else
-static unsigned melee_midpoints(void) { return 0; }
-static unsigned melee_eligible(void) { return 0; }
-#endif
 
 static void benchmark_start(int enabled)
 {
@@ -53,6 +47,14 @@ static void benchmark_start(int enabled)
     if (!f) return;
     fprintf(f,"elapsed_us,window_us,gx,vi,output,last_frame,p50_us,p95_us,p99_us,max_us,over25,max_draw_us,max_swap_us,capture,major,minor,match_frame,midpoints,eligible\n");
     fclose(f);
+    f=fopen(DATA_DIR "/stage.once","r");
+    if (f) {
+        unsigned stage=0;
+        int ok=fscanf(f,"%u",&stage);
+        fclose(f);
+        if (!unlink(DATA_DIR "/stage.once") && ok==1 && stage>=2 && stage<=32)
+            melee_test_stage(stage);
+    }
     bench.window=bench.start=time_us();
     bench.end=bench.start+duration*1000000ULL;
     bench.active=1;
@@ -91,7 +93,7 @@ static void benchmark_frame(uint64_t before,uint64_t rendered,uint64_t swapped)
 {
     if (!bench.active) return;
     unsigned n=guest_presented();
-    unsigned added=melee_midpoints(), eligible=melee_eligible();
+    unsigned added=guest_midpoints(), eligible=melee_eligible();
     if (n+added!=bench.frames) {
         if (bench.last_frame && bench.count<256) {
             unsigned dt=(unsigned)(swapped-bench.last_frame);

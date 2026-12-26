@@ -16,14 +16,18 @@
 #include <atomic>
 #include <cstdio>
 
-#ifdef MELEE_TEST_120
+#ifdef MELEE_INTERPOLATION
 #include "pairs.h"
 namespace interp {
 bool replay=false;
-static Pairs pairs;
+size_t replay_start=0;
+const uint8_t *positions=nullptr;
+static Feed pairs;
 }
-extern "C" unsigned melee_midpoints() { return interp::pairs.added; }
+unsigned guest_midpoints() { return interp::pairs.added; }
 extern "C" unsigned melee_eligible() { return interp::pairs.eligible; }
+#else
+unsigned guest_midpoints() { return 0; }
 #endif
 
 uint32_t boot_load(const char *);
@@ -35,10 +39,12 @@ std::atomic<uint64_t> bindings{0};
 unsigned presented;
 int filter=1;
 bool gpu,started,wide,front_wide;
+int render_height;
 }
 
 int guest_boot(const char *image,const char *data,int height,int widescreen,int32_t user) {
     if (started || !gl_display_active()) return -1;
+    render_height=height;
     g_save_dir=data;
     g_memcard_path=save_card::select_profile(data,user);
     if (!g_memcard_path) return GUEST_SAVE_FAILED;
@@ -109,61 +115,66 @@ FrameLayout guest_update(const AppPad pads[4],uint32_t *,int,int aa,int sharpnes
 #ifdef __PROSPERO__
     if (presented && app_target_fps()==60) wait_ms=7;
 #endif
-#ifdef MELEE_TEST_120
+#ifdef MELEE_INTERPOLATION
     auto &pair=interp::pairs;
-    const bool smooth=melee_test_enabled() && gl_display_refresh()>=120 && app_target_fps()==120;
+    const bool smooth=app_interpolation()!=0;
+    pair.configure(render_height,wide,smooth);
     if (pair.endpoint) {
+        interp::replay_start=pair.prefix;
         interp::replay=true;
         const bool complete=gl_render::submit(*pair.endpoint);
         interp::replay=false;
+        interp::replay_start=0;
         if (complete) ++presented;
-        pair.previous=std::move(pair.endpoint);
-        if (presented) gl_display_game(gl_render::texture(),front_wide,aa,sharpness);
+        pair.endpoint.reset();
+        if (presented) gl_display_game_region(gl_render::texture(),front_wide,aa,sharpness,gl_render::visible_fraction());
         return front_wide ? FRAME_WIDE : FRAME_STANDARD;
     }
-    if (smooth && presented) wait_ms=2;
+    // Hold a nearly-ready pair for at most part of this 8.33 ms refresh
+    // before repeating the previous image. Commands are never discarded.
+    if (smooth && presented) wait_ms=4;
 #endif
     for (int i=0;i<8;++i) {
+#ifdef MELEE_INTERPOLATION
+        pair.take(wait_ms,wide);
+        auto &batch=pair.current.batch;
+#else
         auto batch=gx::take_batch(wait_ms);
+#endif
         wait_ms=0;
         if (i==0 || batch) gl_hd::pump(batch.get(),presented!=0);
         if (!batch) break;
-#ifdef MELEE_WIDESCREEN
-        const bool expanded=wide && melee::widen(*batch);
-#else
-        const bool expanded=wide;
-#endif
-#ifdef MELEE_TEST_120
-        const bool eligible=smooth && interp::safe(*batch);
-        if (eligible && pair.plan(*batch,expanded)) {
-            pair.mid.packed.swap(batch->packed);
+#ifdef MELEE_INTERPOLATION
+        const bool expanded=pair.current.expanded;
+        if (smooth && pair.on_time()) {
+            interp::positions=pair.current.mid.packed.data();
             const bool drawn=gl_render::submit(*batch);
-            pair.mid.packed.swap(batch->packed);
+            interp::positions=nullptr;
             if (drawn) {
                 ++pair.added;
+                pair.prefix=pair.current.prefix;
                 pair.endpoint=std::move(batch);
                 front_wide=expanded;
                 break;
             }
         }
-        pair.previous.reset();
+#elif defined(MELEE_WIDESCREEN)
+        const bool expanded=wide && melee::widen(*batch);
+#else
+        const bool expanded=wide;
 #endif
         if (gl_render::submit(*batch)) {
-#ifdef MELEE_TEST_120
-            if (eligible) pair.previous=std::move(batch);
-#endif
             front_wide=expanded;
             ++presented;
             break;
         }
     }
-    if (presented) gl_display_game(gl_render::texture(),front_wide,aa,sharpness);
+    if (presented) gl_display_game_region(gl_render::texture(),front_wide,aa,sharpness,gl_render::visible_fraction());
     return front_wide ? FRAME_WIDE : FRAME_STANDARD;
 }
 void guest_shutdown() {
-#ifdef MELEE_TEST_120
-    interp::pairs.previous.reset();
-    interp::pairs.endpoint.reset();
+#ifdef MELEE_INTERPOLATION
+    interp::pairs.stop();
 #endif
     if (started) {
         threads_request_quit();

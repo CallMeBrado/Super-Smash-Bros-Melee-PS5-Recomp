@@ -16,5 +16,6 @@ void set_anisotropy(int factor);
 bool submit(gx::Batch &batch);
 // GL_RGBA8, row zero at the bottom. Valid until the next display frame.
 unsigned texture();
+float visible_fraction();
 void shutdown();
 }

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <vector>
 
+namespace interp { bool replay=false; size_t replay_start=0; const uint8_t *positions=nullptr; }
 namespace gx {
 Batch::~Batch()=default;
 std::atomic<bool> g_renderer_writes_back;
@@ -237,13 +238,49 @@ static void check_capture(unsigned tex,std::vector<uint32_t> &ui) {
 }
 
 int main(int argc,char **argv) {
-    assert(argc==3);
+    assert(argc==3 || argc==4);
     const int height=std::atoi(argv[1]);
     assert(gl_display_init(height,60,note)==60);
     assert(!gl_display_request_game(480,270));
     GLint viewport[4];
     glGetIntegerv(GL_VIEWPORT,viewport);
     const int w=viewport[2],h=viewport[3];
+    if (argc==4) {
+        assert(height==2160 && gl_render::configure(height,true,argv[2]));
+        auto b=display(480,0x1000,0);
+        assert(gl_render::submit(b));
+        const auto first=gl_render::texture();
+        glBindTexture(GL_TEXTURE_2D,first);
+        int tw=0,th=0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&tw);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&th);
+        assert(tw==3840 && th==2376 && gl_render::visible_fraction()*th==2160);
+        gl_display_game_region(first,1,0,0,gl_render::visible_fraction());
+        assert(read(8,8)==0xff && read(w-9,h-9)==0xff);
+        // A second presentation of the same topology shares the indices.
+        for (int i=0;i<4;++i) {
+            auto &v=b.verts[i];
+            v.col[0][0]=0;
+            v.col[0][1]=255;
+            memcpy(b.packed.data()+i*gx::packed_stride(0),&v,gx::packed_stride(0));
+        }
+        interp::replay=true;
+        assert(gl_render::submit(b));
+        interp::replay=false;
+        assert(gl_render::texture()!=first);
+        gl_display_game_region(gl_render::texture(),1,0,0,gl_render::visible_fraction());
+        assert(read(8,8)==0xff00 && read(w-9,h-9)==0xff00);
+        // An incomplete clear needs the regular copy so GX retains its image.
+        b.cmds[1].copy.clear=b.cmds[2].copy.clear=false;
+        assert(gl_render::submit(b));
+        assert(gl_render::visible_fraction()==1.f);
+        gl_display_game(gl_render::texture(),1,0,0);
+        assert(read(w/2,h/2)==0xff00);
+        gl_render::shutdown();
+        gl_display_shutdown();
+        std::puts("Native 4K pass, paired indices and copy fallback passed");
+        return 0;
+    }
     assert(gl_render::configure(height,false,argv[2]));
     gl_render::set_anisotropy(32);
     const int limit=gl_render::anisotropy_limit();

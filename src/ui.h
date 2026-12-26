@@ -6,7 +6,7 @@
 
 typedef struct {
     int open, render_height, target_fps, show_fps, show_debug;
-    int widescreen, anti_aliasing, sharpness;
+    int widescreen, interpolation, anti_aliasing, sharpness;
     int anonymous_logs, screenshots, report_status;
     int tab, row, save_failed, wait_release;
     uint32_t previous;
@@ -21,7 +21,7 @@ typedef struct {
 } Ui;
 
 typedef struct {
-    float fps, sim_hz, gx_fps;
+    float fps, sim_hz, gx_fps, generated_fps;
     unsigned pad_mask, display_hz, audio_peak;
     int active_height, audio_active;
 } UiStats;

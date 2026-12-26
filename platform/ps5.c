@@ -315,6 +315,10 @@ int main(void)
     Ui saved;
     ui_init(&saved,DATA_DIR "/port-settings.ini");
     hz=gl_display_init(saved.render_height,saved.target_fps,record);
+    if (!hz && saved.target_fps==120) {
+        record("120 Hz unavailable, retrying at 60 Hz",0);
+        hz=gl_display_init(saved.render_height,60,record);
+    }
 #endif
     if (!hz) {
         /* The launcher and errors must remain usable if GL fails. */

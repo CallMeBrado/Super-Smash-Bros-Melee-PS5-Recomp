@@ -20,11 +20,12 @@ static struct {
     EGLSurface surface;
     EGLContext context;
     int width,height,hz,ready,game,wide,aa,sharp;
-    GLuint program,vao,ui,linear,scene;
+    GLuint program,plain,vao,ui,linear,scene;
     GameReadback readback;
     void (GLAD_API_PTR *storage)(GLenum,GLsizei,GLenum,GLsizei,GLsizei);
-    GLint mode,filter,picture;
+    GLint mode,filter,picture,span;
     PictureFactors factors;
+    float visible_height;
     int picture_dirty;
     uint32_t *ui_copy;
     void (*record)(const char *,int);
@@ -42,10 +43,11 @@ static const char vertex[] =
 static const char fragment[] =
     "#version 330 core\n"
     "in vec2 uv; out vec4 color; uniform sampler2D img;"
-    "uniform int mode; uniform vec2 filters; uniform vec3 picture;"
+    "uniform int mode; uniform vec3 filters; uniform vec3 picture;"
     "float delta(vec3 a,vec3 b){return abs(dot(a-b,vec3(1,2,1)));}"
     "void main(){"
     "vec2 p=vec2(uv.x,mode==0?uv.y:1.-uv.y);"
+    "if(mode!=1) p.y=1.-(1.-p.y)*filters.z;"
     "vec3 c=texture(img,p).rgb;"
     "if(mode==1){color=vec4(c.bgr,1);return;}"
     "if(filters.x+filters.y>0.){"
@@ -68,6 +70,18 @@ static const char fragment[] =
     "c+=picture.x*c*(1.-c);"
     "}"
     "color=vec4(c,1);}";
+
+// With neutral picture controls, map the visible rectangle at the
+// vertices. Keep the full shader for the UI, readback and optional filters.
+static const char copy_vertex[] =
+    "#version 330 core\n"
+    "out vec2 uv; uniform float span; void main(){"
+    "vec2 a=vec2((gl_VertexID<<1)&2,gl_VertexID&2);"
+    "uv=vec2(a.x,1.-(1.-a.y)*span); gl_Position=vec4(2.*a-1.,0.,1.);}";
+static const char copy_fragment[] =
+    "#version 330 core\n"
+    "in vec2 uv; out vec4 color; uniform sampler2D img;"
+    "void main(){color=vec4(texture(img,uv).rgb,1.);}";
 
 static int link_program(GLuint *out,const char *vs,const char *fs)
 {
@@ -105,6 +119,9 @@ static void panel_storage(int width,int height,const uint32_t *initial)
 static int program(void)
 {
     if (!link_program(&g.program,vertex,fragment)) return 0;
+    if (link_program(&g.plain,copy_vertex,copy_fragment))
+        g.span=glGetUniformLocation(g.plain,"span");
+    else g.plain=0;
     g.mode=glGetUniformLocation(g.program,"mode");
     g.filter=glGetUniformLocation(g.program,"filters");
     g.picture=glGetUniformLocation(g.program,"picture");
@@ -231,7 +248,7 @@ int gl_display_sample_storage(int levels,int width,int height,int bc7)
 }
 int gl_display_refresh(void) { return g.ready ? g.hz : 0; }
 
-static void begin(GLuint texture, int mode)
+static int begin(GLuint texture, int mode)
 {
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
@@ -242,12 +259,19 @@ static void begin(GLuint texture, int mode)
     glDisable(GL_CLIP_DISTANCE0+5);
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
     glBindVertexArray(g.vao);
-    glUseProgram(g.program);
+    int plain=mode==0 && g.plain && !g.aa && !g.sharp && !g.factors.brightness &&
+              !g.factors.contrast && !g.factors.saturation;
+    glUseProgram(plain ? g.plain : g.program);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D,texture);
     glBindSampler(0,g.linear);
+    if (plain) {
+        glUniform1f(g.span,g.visible_height);
+        return 1;
+    }
     glUniform1i(g.mode,mode);
-    glUniform2f(g.filter,(float)g.aa,(float)g.sharp);
+    glUniform3f(g.filter,(float)g.aa,(float)g.sharp,g.visible_height);
+    return 0;
 }
 
 void gl_display_picture(Picture picture)
@@ -262,8 +286,8 @@ void gl_display_picture(Picture picture)
 
 static void draw_scene(int width,int height,int mode)
 {
-    begin(g.scene,mode);
-    if (g.picture_dirty) {
+    int plain=begin(g.scene,mode);
+    if (!plain && g.picture_dirty) {
         glUniform3f(g.picture,g.factors.brightness,g.factors.contrast,g.factors.saturation);
         g.picture_dirty=0;
     }
@@ -288,7 +312,13 @@ static void draw_scene(int width,int height,int mode)
 
 void gl_display_game(unsigned tex,int wide,int aa,int sharp)
 {
+    gl_display_game_region(tex,wide,aa,sharp,1.f);
+}
+
+void gl_display_game_region(unsigned tex,int wide,int aa,int sharp,float visible_height)
+{
     if (!g.ready || !tex) return;
+    g.visible_height=visible_height;
     g.game=1;
     g.scene=tex;
     g.wide=wide;

@@ -4,8 +4,34 @@
 #include <atomic>
 #include "game_config.h"
 
-// Sample on the guest thread at GXCopyDisp, never from a racing display
-// thread. Addresses verified against the GALE01 rev 2 scene and match getters.
+// Optional stress-test selector. Only the benchmark build links this
+// hook. Consume the normal RNG call, then use an unlocked entry from the
+// game's own sorted stage list for the first exhibition. The title's
+// consecutive-stage check and every gameplay RNG call stay intact.
+static unsigned demo_stage;
+extern "C" void melee_test_stage(unsigned stage) { demo_stage=stage; }
+extern "C" void __real_fn_80380580(CPU *);
+extern "C" void __wrap_fn_80380580(CPU *c)
+{
+    bool select=demo_stage && c->lr==0x801BF390 && c->r[3]==8;
+    __real_fn_80380580(c);
+    if (!select) return;
+    const unsigned requested=demo_stage;
+    demo_stage=0;
+    const uint32_t list=c->r[30];
+    if (list<0x80000000 || list>0x817fff80 || list!=c->r[1]+0x40 ||
+        mem_r16(0x8049E554)==requested) return;
+    for (uint32_t i=0;i<29;i++) {
+        unsigned index=mem_r32(list+i*4);
+        if (index>=29) break;
+        if (mem_r16(0x803B7808+2*index)==requested) {
+            c->r[3]=i;
+            break;
+        }
+    }
+}
+
+// Read the scene and match getters on the guest thread at GXCopyDisp.
 static std::atomic<uint64_t> sample{0xffff00000000ull};
 extern "C" void __real_fn_8033DB4C(CPU *);
 extern "C" void __wrap_fn_8033DB4C(CPU *c)

@@ -16,7 +16,9 @@ namespace gl_render {
 using namespace gx;
 FrameStats work;
 FrameStats stats() { return work; }
-static GLuint front, output;
+static GLuint front, output, alternate;
+static bool direct;
+static float visible=1.f;
 static bool check_first_frame;
 static unsigned errors;
 int anisotropy=1;
@@ -169,7 +171,9 @@ bool submit(Batch &batch) {
     glActiveTexture(GL_TEXTURE0);
     glPixelStorei(GL_UNPACK_ALIGNMENT,4);
     glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+    direct=false;
     render_execute(batch);
+    if (before!=present_count()) visible=direct ? 480.f/528.f : 1.f;
     end_gx();
     if (check_first_frame) {
         check_first_frame=false;
@@ -179,7 +183,36 @@ bool submit(Batch &batch) {
     return before!=present_count();
 }
 
-unsigned texture() { return front; }
+// Full, clearing presents can transfer ownership of the color surface.
+// The original depth attachment and the next clear stay with GX.
+bool take_frame(unsigned fbo,unsigned &texture,unsigned width,unsigned height)
+{
+    if (!width || !height) return false;
+    if (!alternate) {
+        glGenTextures(1,&alternate);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D,alternate);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D,0);
+        if (glGetError()!=GL_NO_ERROR) {
+            glDeleteTextures(1,&alternate);
+            alternate=0;
+            return false;
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,alternate,0);
+    std::swap(texture,alternate);
+    direct=true;
+    return true;
+}
+
+unsigned texture() { return visible<1.f ? alternate : front; }
+float visible_fraction() { return visible; }
 
 void shutdown() {
     // One renderer per process. EGL reclaims the other GX-owned objects
@@ -187,7 +220,9 @@ void shutdown() {
     render_set_output_fbo(0);
     if (output) glDeleteFramebuffers(1,&output);
     if (front) glDeleteTextures(1,&front);
-    output=front=0;
+    if (alternate) glDeleteTextures(1,&alternate);
+    output=front=alternate=0;
+    visible=1.f;
     max_anisotropy=anisotropy=1;
 }
 }

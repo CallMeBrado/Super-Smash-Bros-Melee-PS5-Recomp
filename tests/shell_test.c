@@ -56,6 +56,7 @@ void guest_tuning(const Tuning *t) { assert(control_word(t)); }
 unsigned guest_peak(void) { return 22; }
 unsigned guest_retraces(void) { return frames; }
 unsigned guest_presented(void) { return frames; }
+unsigned guest_midpoints(void) { return 0; }
 int guest_options(int volume,int dead,int sensitivity,int wide,int af)
 {
     assert(volume==100 && dead==15 && sensitivity==100 && wide==default_wide && af==1);
@@ -237,6 +238,27 @@ int main(void)
     ui_press(&ui,LEFT);
     ui_init(&restored,ini);
     assert(restored.widescreen && restored.render_height==2160);
+#ifdef MELEE_INTERPOLATION
+    assert(!restored.interpolation);
+    ui_press(&ui,DOWN);
+    ui_press(&ui,X);
+    ui_init(&restored,ini);
+    assert(restored.interpolation && restored.target_fps==120);
+    // Read the same saved settings at two actual refresh rates.
+    app_init("empty",data_path,60);
+    assert(!app_interpolation() && app_target_fps()==120);
+    app_shutdown();
+    app_init("empty",data_path,120);
+    assert(app_interpolation() && app_target_fps()==120);
+    app_shutdown();
+    ui_press(&ui,LEFT);
+    assert(!ui.interpolation && ui.target_fps==120);
+    ui_press(&ui,X);
+    for (int i=0;i<3;i++) ui_press(&ui,UP);
+    ui_press(&ui,LEFT);
+    ui_init(&restored,ini);
+    assert(!restored.interpolation && restored.target_fps==60);
+#endif
 #endif
     ui_press(&ui,R1); ui_press(&ui,R1); ui_press(&ui,R1);
     ui_press(&ui,DOWN); ui_press(&ui,X);

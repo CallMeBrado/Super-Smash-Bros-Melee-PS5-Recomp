@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from the Double Dash PS5 geometry matcher for the Melee benchmark.
+// Adapted from the Double Dash PS5 geometry matcher for Melee fight cameras.
 #include "interpolate.h"
 #include "widescreen.h"
 #include "gx/render.h"

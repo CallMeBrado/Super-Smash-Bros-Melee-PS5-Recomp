@@ -12,6 +12,7 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
 unsigned guest_texture_pack(const char *data_dir, int enabled);
 unsigned guest_retraces(void);
 unsigned guest_presented(void);
+unsigned guest_midpoints(void);
 unsigned guest_peak(void);
 /* Direct samples go through the runtime's synchronized SI channel API. */
 void guest_set_pads(const AppPad pads[4]);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Standalone host test with synthetic GX draws, no game or GPU required.
 #include "pairs.h"
+#include "visibility.h"
 #include "gx/render.h"
 #include <algorithm>
 #include <cassert>
@@ -181,7 +182,130 @@ static void eligibility() {
     assert(!interp::safe(b));
 }
 
+static void reuse_only_complete_passes() {
+    Batch b;
+    mesh(b,1,0);
+    auto &s=b.states[0];
+    s.viewport[0]=40; s.viewport[1]=-30;
+    s.viewport[3]=40; s.viewport[4]=30;
+    s.bp[0x21]=(79<<12)|59;
+    Cmd copy{};
+    copy.type=CmdType::EfbCopy;
+    copy.copy.src_w=copy.copy.dst_w=80;
+    copy.copy.src_h=copy.copy.dst_h=60;
+    copy.copy.clear=copy.copy.clear_color=copy.copy.clear_z=true;
+    copy.copy.format=4;
+    copy.copy.tex_id=17;
+    b.cmds.push_back(copy);
+    mesh(b,2,1);
+    Cmd xfb{};
+    xfb.type=CmdType::Present;
+    xfb.copy.src_w=640;
+    xfb.copy.src_h=480;
+    xfb.copy.to_xfb=xfb.copy.clear=xfb.copy.clear_color=xfb.copy.clear_z=xfb.copy.clear_alpha=true;
+    b.cmds.push_back(xfb);
+    xfb.type=CmdType::EfbCopy;
+    b.cmds.push_back(xfb);
+    assert(interp::safe(b) && interp::reusable_prefix(b)==2);
+    b.cmds[1].copy.writeback=true;
+    assert(!interp::safe(b) && !interp::reusable_prefix(b));
+    b.cmds[1].copy.writeback=false;
+    b.cmds[1].copy.clear=false;
+    assert(!interp::reusable_prefix(b));
+    b.cmds[1].copy.clear=true;
+    b.states[0].bp[0x21]=(100<<12)|59;
+    assert(!interp::reusable_prefix(b));
+}
+
+static void cull_only_fully_outside() {
+    Batch b;
+    mesh(b,1,550);
+    auto &s=b.states.front();
+    s.viewport[3]=320;
+    s.viewport[4]=240;
+    assert(melee::clipped(b,b.cmds[0]));
+    // The midpoint moved one vertex back inside the frustum.
+    const float inside=200;
+    memcpy(b.packed.data(),&inside,sizeof inside);
+    assert(!melee::clipped(b,b.cmds[0]));
+    s.proj[1]=1;
+    assert(!melee::clipped(b,b.cmds[0]));
+}
+
+static void compact_shadow() {
+    Batch b;
+    mesh(b,1,0);
+    auto &s=b.states[0];
+    s.proj[6]=1;
+    s.viewport[0]=128; s.viewport[1]=-128;
+    s.viewport[3]=128; s.viewport[4]=128;
+    s.bp[0x20]=(2<<12)|2;
+    s.bp[0x21]=(253<<12)|253;
+    Cmd copy{};
+    copy.type=CmdType::EfbCopy;
+    copy.copy.src_w=copy.copy.dst_w=copy.copy.src_h=copy.copy.dst_h=256;
+    copy.copy.clear=copy.copy.clear_color=true;
+    copy.copy.tex_id=1;
+    b.cmds.push_back(copy);
+    mesh(b,2,1);
+    b.cmds.emplace_back().type=CmdType::Present;
+    b.cmds.emplace_back().type=CmdType::EfbCopy;
+    auto end=interp::reusable_prefix(b);
+    assert(end==2);
+    b.cmds[2].state=0; // shared state is never compacted
+    interp::compact_masks(b,end);
+    assert(b.states[0].viewport[0]==128);
+    b.cmds[2].state=1;
+    interp::compact_masks(b,end);
+    assert(b.states[0].viewport[0]==64 && b.states[0].viewport[1]==-64);
+    assert(b.states[0].bp[0x20]==((1<<12)|1) && b.states[0].bp[0x21]==((126<<12)|126));
+    assert(b.cmds[1].copy.src_w==128 && b.cmds[1].copy.dst_h==128);
+    assert(b.states[1].viewport[0]==320);
+}
+
+// Use the production handoff with a small, ordered mock GX stream.
+static std::atomic<unsigned> sequence;
+std::unique_ptr<Batch> gx::take_batch(int) {
+    auto b=std::make_unique<Batch>();
+    unsigned n=++sequence;
+    mesh(*b,1,n);
+    Cmd c{};
+    c.copy.src_w=640; c.copy.src_h=480;
+    c.copy.clear=c.copy.to_xfb=c.copy.clear_color=c.copy.clear_alpha=c.copy.clear_z=true;
+    c.type=CmdType::Present;
+    b->cmds.push_back(c);
+    c.type=CmdType::EfbCopy;
+    b->cmds.push_back(c);
+    return b;
+}
+
+static void ordered_feed() {
+    interp::Feed feed;
+    feed.configure(2160,true,true);
+    bool mid=false;
+    for (unsigned n=1;n<=32;n++) {
+        assert(feed.take(1000,true));
+        assert(feed.current.batch->verts[0].pos[0]==n);
+        if (feed.current.matched) {
+            float x;
+            memcpy(&x,feed.current.mid.packed.data(),sizeof(x));
+            assert(x==n-.5f);
+            assert(feed.current.batch->states[0].proj[0]==.75f);
+            mid=true;
+        }
+    }
+    assert(mid);
+    feed.configure(2160,false,false);
+    for (int i=0;i<3;i++) assert(feed.take(1000,false));
+    assert(!feed.current.eligible && !feed.current.expanded);
+    feed.stop();
+}
+
 int main() {
+    ordered_feed();
+    compact_shadow();
+    cull_only_fully_outside();
+    reuse_only_complete_passes();
     reordered();
     exclusions();
     cuts_and_bad_data();

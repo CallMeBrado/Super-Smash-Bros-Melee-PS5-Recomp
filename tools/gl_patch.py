@@ -157,9 +157,7 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
     for (const auto &state:b.states)
         if (state.bp[0] & (1u<<19)) { combine=false; break; }
     if (!again) {""")
-    patch('            if (!zfreeze) zfreeze_plane(b, c, g_zplane);',
-          '            if (!combine && !zfreeze) zfreeze_plane(b, c, g_zplane);')
-    patch('            draw_cmd(b, c);', """            Cmd run=c;
+    patch('            if (!zfreeze) zfreeze_plane(b, c, g_zplane);', """            Cmd run=c;
             if (combine && !c.prim && c.count%3==0) {
                 while (ci+1<b.cmds.size()) {
                     const auto &next=b.cmds[ci+1];
@@ -170,19 +168,85 @@ void bind_hd(uint32_t id,uint64_t hash,unsigned name,unsigned w,unsigned h,unsig
                     ++ci;
                 }
             }
-            draw_cmd(b,run);
+#ifdef MELEE_INTERPOLATION
+            if (combine && melee::clipped(b,run,interp::positions)) {
+                touch_textures(b.states[c.state]);
+                break;
+            }
+#endif
+            if (!combine && !zfreeze) zfreeze_plane(b, c, g_zplane);""")
+    patch('            draw_cmd(b, c);', """            draw_cmd(b,run);
             ++gl_render::work.draws;""")
     # The endpoint uses the same textures and draw order as the extra
     # pass. Retire and upload resources only once per incoming batch.
-    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#ifdef MELEE_TEST_120\nnamespace interp { extern bool replay; }\n#endif')
-    patch('        g_render_frame++;', """#ifdef MELEE_TEST_120
+    patch('#include "gl_gx.h"', '#include "gl_gx.h"\n#ifdef MELEE_INTERPOLATION\n#include "visibility.h"\nnamespace interp { extern bool replay; extern size_t replay_start; extern const uint8_t *positions; }\n#endif')
+    patch('        g_render_frame++;', """#ifdef MELEE_INTERPOLATION
         if (!interp::replay) {
 #endif
         g_render_frame++;""")
-    patch('        g_vertex_set = (g_vertex_set + 1) % kVertexRing;', """#ifdef MELEE_TEST_120
+    patch('        g_vertex_set = (g_vertex_set + 1) % kVertexRing;', """#ifdef MELEE_INTERPOLATION
         }
 #endif
         g_vertex_set = (g_vertex_set + 1) % kVertexRing;""")
+    patch('    for (size_t ci = 0; ci < b.cmds.size(); ci++) {',
+          """    size_t start_draw=0;
+#ifdef MELEE_INTERPOLATION
+    if (interp::replay) start_draw=interp::replay_start;
+#endif
+    for (size_t ci = start_draw; ci < b.cmds.size(); ci++) {""")
+    patch('        glBufferData(GL_ARRAY_BUFFER, b.packed.size(), b.packed.data(), GL_STREAM_DRAW);',
+          """        const auto *stream=b.packed.data();
+#ifdef MELEE_INTERPOLATION
+        if (interp::positions) stream=interp::positions;
+#endif
+        glBufferData(GL_ARRAY_BUFFER,b.packed.size(),stream,GL_STREAM_DRAW);""")
+    # At 4K the 640x480 scene needs six output columns but only 4.5
+    # lines per GX pixel. Keep 528 logical rows and the normalized UVs.
+    # Offscreen texture copies retain their original dimensions.
+    patch('static int g_win_w, g_win_h;', """static int g_win_w, g_win_h;
+static int efb_y(int y) {
+#ifdef MELEE_INTERPOLATION
+    if (g_scale==6 && g_win_w==3840 && g_win_h==2160)
+        return (y*9+1)/2;
+#endif
+    return y*g_scale;
+}""")
+    patch('EFB_W * g_scale, EFB_H * g_scale', 'EFB_W * g_scale, efb_y(EFB_H)', 7)
+    patch('0.5 * EFB_H * g_scale;', '0.5 * efb_y(EFB_H);')
+    patch('nw = EFB_W * g_scale, nh = EFB_H * g_scale;',
+          'nw = EFB_W * g_scale, nh = efb_y(EFB_H);')
+    patch('(EFB_H - y1) * g_scale, (x1 - x0) * g_scale, (y1 - y0) * g_scale',
+          'efb_y(EFB_H-y1), (x1-x0)*g_scale, efb_y(EFB_H-y0)-efb_y(EFB_H-y1)')
+    patch('(EFB_H - c.src_y - c.src_h) * g_scale, c.src_w * g_scale, c.src_h * g_scale',
+          'efb_y(EFB_H-c.src_y-c.src_h), c.src_w*g_scale, efb_y(EFB_H-c.src_y)-efb_y(EFB_H-c.src_y-c.src_h)')
+    patch('(EFB_H - c.src_y - c.src_h) * g_scale', 'efb_y(EFB_H-c.src_y-c.src_h)',2)
+    patch('(EFB_H - c.src_y) * g_scale', 'efb_y(EFB_H-c.src_y)')
+    patch('int w = c.src_w * g_scale, h = c.src_h * g_scale;',
+          'int w = c.src_w*g_scale, h = efb_y(EFB_H-c.src_y)-efb_y(EFB_H-c.src_y-c.src_h);')
+    patch('const int gx = probes[pi].first * g_scale, gy = (EFB_H - 1 - probes[pi].second) * g_scale;',
+          'const int gx = probes[pi].first * g_scale, gy = efb_y(EFB_H-1-probes[pi].second);')
+    patch('    blit_to_output(c, g_efb_color);', """#ifdef MELEE_INTERPOLATION
+    if (g_scale==6 && !g_pair_second && c.to_xfb && c.clear && c.clear_color && c.clear_z && c.clear_alpha &&
+        !c.src_x && !c.src_y && c.src_w==640 && c.src_h==480 &&
+        c.dst_w==640 && c.dst_h==480 && g_win_w==640*g_scale && g_win_h==efb_y(480) &&
+        gl_render::take_frame(g_efb_fbo,g_efb_color,640*g_scale,efb_y(EFB_H))) return;
+#endif
+    blit_to_output(c, g_efb_color);""")
+    # Each pair has identical indices. The second draw only needs a
+    # new packed vertex stream. Keep three independent pairs in flight.
+    patch('static constexpr int kVertexRing = 3;', 'static constexpr int kVertexRing = 6;')
+    patch('g_ebos[kVertexRing];','g_ebos[kVertexRing/2];')
+    patch('glGenBuffers(kVertexRing, g_ebos);','glGenBuffers(kVertexRing/2, g_ebos);')
+    patch('g_ebos[r]', 'g_ebos[r/2]')
+    patch('g_ebos[g_vertex_set]', 'g_ebos[g_vertex_set/2]')
+    patch('        g_vertex_set = (g_vertex_set + 1) % kVertexRing;',
+          """#ifdef MELEE_INTERPOLATION
+        const bool shared = interp::replay;
+#else
+        const bool shared = false;
+#endif
+        g_vertex_set = shared ? g_vertex_set+1 : ((g_vertex_set&~1)+2)%kVertexRing;""")
+    patch('        upload_indices(b);', '        if (!shared) upload_indices(b);')
     write_changed(Path(source), code)
 
     # New profiles start with an empty cache. A title can supply a local

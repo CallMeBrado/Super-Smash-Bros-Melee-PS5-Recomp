@@ -23,7 +23,7 @@ static struct {
     bool booted, block_input, pack_setup;
     uint32_t previous;
     uint64_t mark;
-    unsigned samples, last_vi, last_gx, peak;
+    unsigned samples, last_vi, last_gx, last_mid, peak;
 #ifdef GCF_OPENGL
     unsigned ticket;
     unsigned char *rgb;
@@ -88,6 +88,7 @@ void app_init(const char *game_dir, const char *data_dir, unsigned hz)
 
 void app_save_user(int32_t user) { if (!app.booted) app.user=user; }
 int app_target_fps(void) { return app.ui.target_fps; }
+int app_interpolation(void) { return app.ui.interpolation && app.ui.target_fps==120 && app.stats.display_hz>=120; }
 int app_launch_ready(void) { return app.stage!=LOADING; }
 
 #ifdef GCF_GUEST
@@ -132,7 +133,7 @@ static void boot(void)
 
 static void sample_stats(const AppPad pads[4], uint64_t now)
 {
-    unsigned gx=guest_presented(), vi=guest_retraces();
+    unsigned gx=guest_presented(), vi=guest_retraces(), mid=guest_midpoints();
     if (gx && app.stage==LOADING) {
         record("First GX frame");
         app.stage=RUNNING;
@@ -144,6 +145,7 @@ static void sample_stats(const AppPad pads[4], uint64_t now)
     if (!app.mark || now<app.mark) {
         app.mark=now;
         app.last_gx=gx;
+        app.last_mid=mid;
         app.last_vi=vi;
         app.samples=0;
     } else ++app.samples;
@@ -152,10 +154,12 @@ static void sample_stats(const AppPad pads[4], uint64_t now)
         app.stats.fps=app.samples*scale;
         app.stats.sim_hz=(vi-app.last_vi)*scale;
         app.stats.gx_fps=(gx-app.last_gx)*scale;
+        app.stats.generated_fps=(mid-app.last_mid)*scale;
         app.stats.audio_peak=app.peak;
         app.peak=app.samples=0;
         app.mark=now;
         app.last_gx=gx;
+        app.last_mid=mid;
         app.last_vi=vi;
     }
 }

@@ -18,7 +18,7 @@ reporting is off, place a `benchmark.once` file in `/data/gcf-ppsa98994/`
 before launch. For a measurement with real input, use a single line such
 as `120` for a two-minute run. Duration must be 5–300 seconds.
 
-Optional additional lines hold the first and last rendered frame numbers
+Optional additional lines hold the first and last original game frame numbers
 and a hexadecimal DualSense mask, optionally followed by the left stick X/Y bytes (128 centered), separated by spaces. For example,
 `130 140 4000` presses Cross from frame 130 through 140. Only use scripts
 on a test card since they can select menu actions. Physical button input
@@ -85,34 +85,45 @@ the wall-clock pace or the game's frame step. Benchmark builds also log
 guest return addresses and registers to `fatal.txt` on runtime errors.
 Keep these logs on the development machine.
 
-## 120 Hz experiment
+## Frame interpolation at 120 Hz
 
-Measure a baseline with `python -B build.py build melee --benchmark`.
-For the interpolation experiment, use `python -B build.py build melee --test-120`.
-Both commands use the usual local package path. Set `frame_cap = 120`
-before launching and check the actual refresh in `platform.log`. The
-experimental path runs only during a timed benchmark at 120 Hz with
-the 120 cap. The normal package keeps the original game timing and renderer.
+Hold the touchpad for one second, then open **Graphics → Frame interpolation**.
+Turning it on also selects the 120 FPS cap. Restart if the display is
+running at 60 Hz. On a 120 Hz display you can switch interpolation off
+and on during play. Selecting a lower cap disables it. Turning it off
+leaves the cap alone so you can compare both paths at the same refresh.
+The ordinary default is 60 FPS with interpolation off.
 
-The experiment adapts the Double Dash PS5 vertex matcher to Melee's stage
-projection. It keeps the previous batch long enough to match geometry,
-draws intermediate positions and then draws the original frame. It skips
-unsafe copies, unmatched views and late pairs. It leaves the HUD and
-unmatched objects at their original cadence. The extra presentation can
-delay an original frame by a refresh. Input latency and visual artifacts
-need separate tests.
+A display-thread counter reports new game frames plus intermediate
+frames. **System → Debug info** breaks that into GAME and INTERP rates
+alongside VI and OUT. Repeated images count toward OUT only. The game
+continues to process inputs and physics on its own schedule. An extra
+image can add a refresh of latency. For competitive play, use the off
+setting if you prefer original frame delivery.
+
+A worker matches geometry from neighboring game frames. The GL thread
+retains the original index buffer and can reuse identical shadow and
+reflection passes. It draws the intermediate positions only when a pair is
+ready in time. HUD elements, unmatched objects and menus keep their
+original cadence. At 4K the visible render area is 3840 × 2160.
+While interpolation is active, a 256 × 256 R4 shadow mask can use 3×
+supersampling instead of 6×, so shadow edges can look slightly softer.
+
+For timed tests use `python -B build.py build melee --benchmark`. Set
+`frame_cap = 120` and `frame_interpolation = 1` in the test settings
+before launch and verify the reported display refresh. The older
+`--test-120` shortcut selects benchmark defaults for a new profile.
+A benchmark-only `stage.once` containing `2` asks for Fountain of Dreams
+in the first automatic fight, if selectable. Place it alongside
+`benchmark.once` before launching. The normal build ignores both markers.
 
 Use `python -B tools/melee_stats.py --display --playing path/to/perf.csv`.
-`gx` counts original game frames, `midpoints` counts drawn intermediate
-frames, `eligible` counts candidates and `output` counts all swaps.
-Rendered FPS counts game frames plus intermediate frames. The difference
-between swaps and rendered frames is repeats. The in-game GX counter
-continues to show the game's frame rate. The frame-time columns measure
-the time between rendered images. A one-second sample can contain both
-gameplay and a transition. `--playing` excludes samples in which the
-match counter does not advance.
+`gx` counts original frames, `midpoints` counts extra renders, `eligible`
+counts candidates and `output` counts all swaps. A one-second window
+can contain a transition. The summary excludes the first window of
+each fight and screenshot windows with their immediate successors.
 
-### Initial PS5 measurements
+### Earlier prototype measurements
 
 The console negotiated 120 Hz at both resolutions. Without interpolation,
 the two 4K exhibition fights averaged 59.94 original game frames per

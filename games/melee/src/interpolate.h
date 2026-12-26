@@ -11,7 +11,7 @@ struct Midpoint {
     unsigned matched=0, moved=0, total=0; // vertex counts
 
 private:
-    // Retain the previous-draw lookup between frames on the feed worker.
+    // Retain the previous-draw lookup between frames on the matching worker.
     std::vector<unsigned> heads, links;
     friend bool prepare(const gx::Batch &,const gx::Batch &,Midpoint &);
 };
