@@ -12,6 +12,11 @@
 #include <unistd.h>
 
 static unsigned frames, starts, stops, setups, packs;
+#ifdef MELEE_WIDESCREEN
+enum { default_wide=1 };
+#else
+enum { default_wide=0 };
+#endif
 static int image_ready, pack_ready, fail_save, last_user;
 static AppPad inputs[4];
 static uint32_t screen[1080*1920];
@@ -37,7 +42,7 @@ void setup_draw(uint32_t *dst,int stride,const SetupStatus *state)
 int guest_boot(const char *image,const char *path,int height,int wide,int32_t user)
 {
     assert(setup_valid_disc(image) && !strcmp(path,data_path));
-    assert(!wide && height==480);
+    assert(wide==default_wide && height==480);
     ++starts; last_user=user;
     return fail_save ? GUEST_SAVE_FAILED : 1;
 }
@@ -51,9 +56,9 @@ void guest_tuning(const Tuning *t) { assert(control_word(t)); }
 unsigned guest_peak(void) { return 22; }
 unsigned guest_retraces(void) { return frames; }
 unsigned guest_presented(void) { return frames; }
-int guest_options(int volume,int dead,int sensitivity,int interp,int af)
+int guest_options(int volume,int dead,int sensitivity,int wide,int af)
 {
-    assert(volume==100 && dead==15 && sensitivity==100 && !interp && af==1);
+    assert(volume==100 && dead==15 && sensitivity==100 && wide==default_wide && af==1);
     return 8;
 }
 FrameLayout guest_update(const AppPad pads[4],uint32_t *dst,int stride,int aa,int sharp)
@@ -221,6 +226,18 @@ int main(void)
     ui.open=1;
     ui_press(&ui,DOWN); ui_press(&ui,LEFT);
     assert(ui.render_height==2160);
+    assert(ui.widescreen==default_wide);
+#ifdef MELEE_WIDESCREEN
+    ui_press(&ui,DOWN);
+    ui_press(&ui,X);
+    assert(!ui.widescreen);
+    Ui restored;
+    ui_init(&restored,ini);
+    assert(!restored.widescreen && restored.render_height==2160);
+    ui_press(&ui,LEFT);
+    ui_init(&restored,ini);
+    assert(restored.widescreen && restored.render_height==2160);
+#endif
     ui_press(&ui,R1); ui_press(&ui,R1); ui_press(&ui,R1);
     ui_press(&ui,DOWN); ui_press(&ui,X);
     assert(ui.listen);
@@ -235,6 +252,7 @@ int main(void)
     assert(fclose(f)==0);
     ui_init(&ui,ini);
     assert(!memcmp(ui.tune.keys,default_keys,BIND_COUNT) && ui.render_height==480 && ui.tune.trigger==234);
+    assert(ui.widescreen==default_wide); // Existing settings without the new key.
     ui.open=ui.show_debug=ui.show_fps=1;
     UiStats stats={.gx_fps=59.94f,.display_hz=60,.active_height=480};
     for (int i=0;i<5;i++) {

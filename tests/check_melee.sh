@@ -8,6 +8,10 @@ export TMPDIR="$PWD/.local/tmp" PYTHONDONTWRITEBYTECODE=1
 . tests/egl.sh
 python3 -B tests/melee_perf_test.py
 python3 -B build.py bench --seconds 6
+clang -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc -Iplatform -Ibuild/melee/gen \
+    -DGCF_GUEST -DMELEE_WIDESCREEN tests/shell_test.c src/app.c src/ui.c src/reports.c \
+    -o build/check/melee-settings
+build/check/melee-settings
 clang -std=gnu11 -O2 -Isrc -ffunction-sections -fdata-sections -c src/texpack.c -o build/check/pack.o
 clang -std=gnu11 -O2 -Isrc -ffunction-sections -fdata-sections -c src/texpng.c -o build/check/png.o
 clang++ -std=c++20 -fuse-ld=lld -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -Igames/melee/src -I.local/gcn-recomp/runtime -Wl,--gc-sections -Wl,--wrap=fn_8034056C -Wl,--wrap=fn_80322840 -pthread tests/melee_jump_test.cpp games/melee/src/melee_jump.cpp games/melee/src/depth.cpp build/melee/host/guest.a build/check/pack.o build/check/png.o -lEGL -o build/check/guest-jump

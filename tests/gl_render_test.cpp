@@ -2,6 +2,7 @@
 // No disc required. Feed GX display copies and a synthetic triangle through
 // the real GL backend and check the output and PS5 compositor on Mesa.
 #include "gl_display.h"
+#include "../games/melee/src/widescreen.h"
 #include "gl_render.h"
 #include "gl_hd.h"
 #include "gx/render_gl.h"
@@ -69,6 +70,24 @@ static gx::Batch display(unsigned lines, unsigned dest, int channel) {
     cmd.type=gx::CmdType::EfbCopy;
     batch.cmds.push_back(cmd);
     return batch;
+}
+
+// Each side marker lies entirely outside the old clip interval. A
+// horizontal stretch of a finished 4:3 image cannot make either visible.
+static gx::Batch marker(float center)
+{
+    auto b=display(480,0x1000,0);
+    auto &s=b.states[0];
+    s.viewport[1]=-240.f; // GALE01 uses a negative half-height.
+    s.proj[4]=-.1f/(16384.f-.1f);
+    s.proj[5]=-.1f;
+    for (unsigned i=0;i<4;++i) {
+        auto &v=b.verts[i];
+        v.pos[0]=center+((i&1) ? .07f : -.07f);
+        v.pos[1]=(i&2) ? .3f : -.3f;
+        memcpy(b.packed.data()+i*gx::packed_stride(0),&v,gx::packed_stride(0));
+    }
+    return b;
 }
 
 static unsigned read(int x,int y) {
@@ -229,6 +248,32 @@ int main(int argc,char **argv) {
     gl_render::set_anisotropy(32);
     const int limit=gl_render::anisotropy_limit();
     assert(limit>=1 && limit<=16);
+    auto menu=display(480,0x1000,0);
+    menu.states[0].viewport[1]=-240.f;
+    assert(!melee::widen(menu) && menu.states[0].proj[0]==1.f);
+    auto layers=marker(0);
+    auto shadow=layers.states.front();
+    shadow.viewport[0]=128;
+    shadow.viewport[1]=-128;
+    layers.states.push_back(shadow);
+    auto hud=menu.states[0];
+    hud.proj[1]=-.25f;
+    layers.states.push_back(hud);
+    assert(melee::widen(layers));
+    assert(layers.states[1].proj[0]==1.f && layers.states[2].proj[1]==-.1875f);
+    assert(layers.states[2].proj[2]==hud.proj[2]);
+    for (float x:{-1.2f,.6f,1.2f}) {
+        auto frame=marker(x);
+        const int px=int(w*(.5f+.375f*x));
+        assert(gl_render::submit(frame));
+        gl_display_game(gl_render::texture(),0,0,0);
+        assert(read(px,h/2)==(x==.6f ? 0xffu : 0u));
+        assert(melee::widen(frame));
+        assert(gl_render::submit(frame));
+        gl_display_game(gl_render::texture(),1,0,0);
+        assert(read(px,h/2)==0xff);
+        assert(read(px,h/4)==0);
+    }
     auto full=display(480,0x1000,0);
     // Contiguous triangle lists can share one draw. A new state ID is
     // a hard barrier, even when the current state data happens to match.

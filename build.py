@@ -79,6 +79,7 @@ def main():
     bench.add_argument('--snapshots', help='Optional comma-separated times in seconds')
     bench.add_argument('--input', type=Path, help='Optional controller script')
     bench.add_argument('--sample', action='store_true')
+    bench.add_argument('--standard', action='store_true', help='Use the original 4:3 game camera')
     bench.add_argument('-j', '--jobs', type=int, default=min(12, os.cpu_count() or 1))
     for command, desc in [('init', 'Create a new game profile from an ISO'),
                           ('prepare', 'Validate the disc and recompile PowerPC to C'),
@@ -148,6 +149,8 @@ def main():
         game.require(1<=args.seconds<=3600, 'Use 1-3600 seconds')
         exe = compiler.build(slug, cfg, gen, 'host', args.jobs)
         options = []
+        if args.standard:
+            options += ['--standard']
         if args.sample:
             options += ['--sample']
         if args.input:

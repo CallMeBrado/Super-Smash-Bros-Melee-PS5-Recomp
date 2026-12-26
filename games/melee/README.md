@@ -2,12 +2,21 @@
 
 The defaults map A/B/X/Y to Cross/Circle/Square/Triangle, Start to Options,
 Z to R1, L/R to the analog triggers, and C-stick to the right stick.
-Use the original 4:3 aspect ratio and 60 Hz cap for a baseline.
+The default is a 16:9 fight camera at a 60 Hz cap. For the original
+framing, set **Graphics â†’ Widescreen** to **Off**. The host benchmark
+has the same default. Use `python3 -B build.py bench --standard` for 4:3.
+
+The renderer recognizes GALE01's full-size battle projection by its
+near and far planes. It scales both horizontal projection coefficients
+by 3/4 before clipping. The original 4:3 image occupies the middle 75%
+of the 16:9 view. Shadow maps and other small offscreen passes keep their
+own coordinate systems. The game still uses its original camera logic
+and combat boundaries.
 
 Only builds compiled with `--benchmark` include the test harness. When
 reporting is off, place a `benchmark.once` file in `/data/gcf-ppsa98994/`
 before launch. For a measurement with real input, use a single line such
-as `120` for a two-minute run. Duration must be 5–300 seconds.
+as `120` for a two-minute run. Duration must be 5â€“300 seconds.
 
 Optional additional lines hold the first and last rendered frame numbers
 and a hexadecimal DualSense mask, optionally followed by the left stick X/Y bytes (128 centered), separated by spaces. For example,
@@ -18,7 +27,7 @@ or a left stick movement cancels automation.
 The PS5 writes `perf.csv` locally. Divide GX, VI and output counts by
 the window duration in seconds to distinguish new guest frames, clock
 progress and display updates. Frame intervals are in microseconds. During a
-test `capture.once` requests a single 480×270 frame at `capture.ppm`.
+test `capture.once` requests a single 480Ã—270 frame at `capture.ppm`.
 Discard rows marked as captures from timing comparisons. No capture or
 script runs on an ordinary launch.
 

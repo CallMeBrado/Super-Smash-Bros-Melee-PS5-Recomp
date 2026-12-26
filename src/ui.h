@@ -6,7 +6,7 @@
 
 typedef struct {
     int open, render_height, target_fps, show_fps, show_debug;
-    int anti_aliasing, sharpness;
+    int widescreen, anti_aliasing, sharpness;
     int anonymous_logs, screenshots, report_status;
     int tab, row, save_failed, wait_release;
     uint32_t previous;

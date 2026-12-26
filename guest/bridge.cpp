@@ -3,6 +3,9 @@
 #include "guest.h"
 #include "gl_display.h"
 #include "gl_hd.h"
+#ifdef MELEE_WIDESCREEN
+#include "widescreen.h"
+#endif
 #include "gl_render.h"
 #include "hd.h"
 #include "pads.h"
@@ -21,7 +24,7 @@ std::atomic<unsigned> controls{(100u<<8)|15u};
 std::atomic<uint64_t> bindings{0};
 unsigned presented;
 int filter=1;
-bool gpu,started,wide;
+bool gpu,started,wide,front_wide;
 }
 
 int guest_boot(const char *image,const char *data,int height,int widescreen,int32_t user) {
@@ -34,7 +37,13 @@ int guest_boot(const char *image,const char *data,int height,int widescreen,int3
     wide=widescreen!=0;
     char cache[600];
     if (std::snprintf(cache,sizeof cache,"%s/gl-shaders.bin",data)>=int(sizeof cache)) return -1;
+    // Leave room for live aspect changes without rebuilding the GX
+    // backend. Non-game screens are presented in their native frame.
+#ifdef MELEE_WIDESCREEN
+    gpu=gl_render::configure(height,true,cache);
+#else
     gpu=gl_render::configure(height,wide,cache);
+#endif
     if (!gpu) return -1;
     gl_render::set_anisotropy(filter);
     timing_init();
@@ -63,7 +72,8 @@ unsigned guest_retraces() { return g_vi_retrace_count.load(); }
 unsigned guest_presented() { return presented; }
 unsigned guest_peak() { return audio_peak(); }
 
-int guest_options(int volume,int dead_zone,int sensitivity,int,int anisotropy) {
+int guest_options(int volume,int dead_zone,int sensitivity,int widescreen,int anisotropy) {
+    wide=widescreen!=0;
     audio_set_volume(volume);
     controls.store((unsigned(sensitivity)<<8)|unsigned(dead_zone));
     filter=anisotropy;
@@ -94,13 +104,19 @@ FrameLayout guest_update(const AppPad pads[4],uint32_t *,int,int aa,int sharpnes
         wait_ms=0;
         if (i==0 || batch) gl_hd::pump(batch.get(),presented!=0);
         if (!batch) break;
+#ifdef MELEE_WIDESCREEN
+        const bool expanded=wide && melee::widen(*batch);
+#else
+        const bool expanded=wide;
+#endif
         if (gl_render::submit(*batch)) {
+            front_wide=expanded;
             ++presented;
             break;
         }
     }
-    if (presented) gl_display_game(gl_render::texture(),wide,aa,sharpness);
-    return wide ? FRAME_WIDE : FRAME_STANDARD;
+    if (presented) gl_display_game(gl_render::texture(),front_wide,aa,sharpness);
+    return front_wide ? FRAME_WIDE : FRAME_STANDARD;
 }
 void guest_shutdown() {
     if (started) {

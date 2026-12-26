@@ -4,10 +4,38 @@ Experimental native homebrew build using the GameCube PS5 Recomp Framework
 at revision 1126ab9. This port targets the North American GALE01 revision 2
 disc only. The ISO and translated game code stay local.
 
-## PS5 results
+## Widescreen
+
+Fights default to 16:9. The renderer draws more of the stage to the left
+and right with the same vertical view. Fighters, timers and damage numbers
+retain their proportions. Menus, character selection and movies stay 4:3.
+
+Hold the touchpad for one second and choose **Graphics → Widescreen**.
+The change applies during gameplay and saves automatically. To start in
+4:3, set `widescreen = 0` in `port-settings.ini`. An existing settings
+file without that key uses 16:9.
+
+## PS5 widescreen results
+
+At 3840 × 2160 and 60 Hz, the following in-fight samples were measured
+with cached shaders. Classic used scripted input and recording ended mid-round.
+The figures exclude transitions, screenshot windows and the following
+window. A manual screenshot during Classic caused a 55 ms frame.
+
+| Test | Measured gameplay | Average GX FPS | Longest frame interval |
+| --- | ---: | ---: | ---: |
+| Four-player exhibition A | 17.0 s | 59.94 | 18.6 ms |
+| Four-player exhibition B | 17.0 s | 59.76 | 53.7 ms |
+| Classic, first round | 78.1 s | 59.94 | 21.9 ms |
+
+Matching-frame tests on the host showed geometry beyond both edges
+without moving the center of the picture. Other stages and special
+camera modes still need coverage.
+
+## Earlier 4:3 baseline
 
 On a 60 Hz display, the test console rendered the original 4:3 picture at
-2880 � 2160 inside a 3840 � 2160 output. With a warmed shader cache,
+2880 × 2160 inside a 3840 × 2160 output. With a warmed shader cache,
 a scripted Classic fight averaged **59.93 FPS** over 76.1 seconds.
 The slowest measured second was 58.96 FPS. Four frame intervals exceeded
 25 ms and the longest was 32.5 ms. Video retraces averaged 59.94 Hz.

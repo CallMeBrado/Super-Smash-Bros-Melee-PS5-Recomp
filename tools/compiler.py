@@ -169,6 +169,8 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False):
         if ps5 and p in (Path('src/https_post.c'), Path('src/reports.c')):
             cmd += ['-DGCF_HTTPS', '-I'+str(roots), *secure_transport.flags()]
             changed = max(changed, tls_stamp)
+        if slug=='melee' and p in (Path('guest/bridge.cpp'), Path('src/ui.c')):
+            cmd.append('-DMELEE_WIDESCREEN')
         if slug=='melee' and p==Path('guest/bridge.cpp'):
             cmd.append('-DMELEE_REALTIME')
         if ps5 and slug=='melee' and p in (Path('platform/ps5.c'),Path('platform/gcn_system.cpp'),adapter/'scene.cpp') and benchmark:

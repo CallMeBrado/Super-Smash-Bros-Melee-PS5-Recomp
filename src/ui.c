@@ -24,11 +24,15 @@ enum {
     PAD_L1 = 0x400, PAD_R1 = 0x800, PAD_CIRCLE = 0x2000,
     PAD_CROSS = 0x4000, PAD_SQUARE = 0x8000, PAD_TOUCH = 0x100000
 };
-enum { CAP, RESOLUTION, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO,
+enum { CAP, RESOLUTION, WIDESCREEN, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO,
        LOGS, UPLOAD, SHOTS, ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
        ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, CONTROLS, SYSTEM };
-static const int graphics_rows[] = {CAP, RESOLUTION, ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
+static const int graphics_rows[] = {CAP, RESOLUTION,
+#ifdef MELEE_WIDESCREEN
+    WIDESCREEN,
+#endif
+    ANTI_ALIASING, SHARPNESS, TEXTURES, CLOSE_MENU};
 static const int picture_rows[] = {ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, CLOSE_MENU};
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
 static const int control_rows[] = {ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU};
@@ -63,6 +67,9 @@ void ui_init(Ui *ui, const char *ini_path)
              .anonymous_logs=1, .screenshots=0, .hd_textures=1,
              .picture={100,100,100}, .anisotropy=1, .max_anisotropy=1,
              .volume=100, .dead_zone=15, .sensitivity=100, .tune={.right_dead=15,.trigger=234}};
+#ifdef MELEE_WIDESCREEN
+    ui->widescreen=1;
+#endif
     Tuning *t=&ui->tune;
     memcpy(t->keys,default_keys,BIND_COUNT);
     if (!ini_path) return;
@@ -123,6 +130,9 @@ void ui_init(Ui *ui, const char *ini_path)
             if (!strcmp(key,"sensitivity")) ui->sensitivity=n;
         }
         if (n > 1) continue;
+#ifdef MELEE_WIDESCREEN
+        if (!strcmp(key, "widescreen")) ui->widescreen=n;
+#endif
         if (!strcmp(key, "hd_textures")) ui->hd_textures=n;
         if (!strcmp(key, "fps_counter")) ui->show_fps=n;
         if (!strcmp(key, "debug_info")) ui->show_debug=n;
@@ -161,6 +171,9 @@ static int save_settings(const Ui *ui)
         ui->volume, ui->dead_zone, ui->sensitivity, ui->hd_textures,
         t->right_dead, t->trigger, t->swap_sticks,
         ui->anonymous_logs, ui->anonymous_logs && ui->screenshots);
+#ifdef MELEE_WIDESCREEN
+    if (fprintf(file,"widescreen = %d\n",ui->widescreen)<0) written=-1;
+#endif
     for (int i=0;i<BIND_COUNT;i++) if (fprintf(file,"%s = %u\n",bindings[i],t->keys[i])<0) written=-1;
     int ok = fclose(file) == 0 && written >= 0;
 #if defined(_WIN32)
@@ -202,6 +215,7 @@ static void change(Ui *ui, int row, int step)
     case TRIGGER: t->trigger=adjust(t->trigger,5*step,10,255,234); break;
     case CAP: ui->target_fps = cycle(ui->target_fps, step, rates, COUNT(rates)); break;
     case RESOLUTION: ui->render_height = cycle(ui->render_height, step, heights, COUNT(heights)); break;
+    case WIDESCREEN: ui->widescreen=!ui->widescreen; break;
     case ANTI_ALIASING: ui->anti_aliasing = (ui->anti_aliasing + step + COUNT(levels)) % COUNT(levels); break;
     case SHARPNESS: ui->sharpness = (ui->sharpness + step + COUNT(levels)) % COUNT(levels); break;
     case TEXTURES: ui->hd_textures = !ui->hd_textures; break;
@@ -501,6 +515,7 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case RESPONSE: snprintf(s,len,"%d%%",ui->sensitivity); return s;
     case CAP: snprintf(s, len, "%d fps", ui->target_fps); return s;
     case RESOLUTION: snprintf(s, len, "%dp", ui->render_height); return s;
+    case WIDESCREEN: return ui->widescreen ? "On  16:9" : "Off  4:3";
     case ANTI_ALIASING: return levels[ui->anti_aliasing];
     case SHARPNESS: return levels[ui->sharpness];
     case TEXTURES: return !ui->pack_installed ? "Install..." : ui->hd_textures ? "On" : "Off";
@@ -547,7 +562,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
     enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
     static const char *const names[] = {
-        "Display cap", "Render resolution", "Anti-aliasing", "Sharpness", "HD textures",
+        "Display cap", "Render resolution", "Widescreen", "Anti-aliasing", "Sharpness", "HD textures",
         "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack", "Share game screenshots",
         "Anisotropic filtering", "Brightness", "Contrast", "Saturation",
         "Master volume", "Left stick dead zone", "Stick sensitivity",
@@ -610,6 +625,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
                          : selected==SHARPNESS ? "Makes fine details stand out. Changes apply immediately."
                          : selected==TEXTURES && !ui->pack_installed ? "Press Cross to upload a Dolphin texture ZIP from your browser."
                          : selected==TEXTURES ? "Restart to apply. To replace the pack, open the System tab."
+                         : selected==WIDESCREEN ? "Shows more of the stage on both sides. Menus and movies stay 4:3."
                          : selected==RESOLUTION ? "Restart the game to apply a new render resolution."
                          : selected==CLOSE_MENU ? "Return to the game."
                          : "Limits display updates. Game speed and simulation timing stay unchanged.";

@@ -16,7 +16,7 @@ unsigned guest_peak(void);
 /* Direct samples go through the runtime's synchronized SI channel API. */
 void guest_set_pads(const AppPad pads[4]);
 /* Return the highest supported OpenGL anisotropy factor, or 1 for none. */
-int guest_options(int volume,int dead_zone,int sensitivity,int interpolate,int anisotropy);
+int guest_options(int volume,int dead_zone,int sensitivity,int widescreen,int anisotropy);
 void guest_tuning(const Tuning *settings);
 #ifdef __PROSPERO__
 /* Called on the UI thread only after a successful boot. */

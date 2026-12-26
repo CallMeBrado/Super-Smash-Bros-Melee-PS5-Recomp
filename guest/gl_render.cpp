@@ -101,7 +101,9 @@ bool configure(int height, bool widescreen, const char *cache_path) {
     // Preserve the upstream 640x528 EFB space, including PAL and partial
     // display copies. Scale it uniformly, then blit the title's actual
     // display rectangle to the requested presentation texture.
-    const int scale=std::clamp((h+479)/480,1,kMaxInternalScale);
+    // Cover the horizontal resolution too. A 2160p wide viewport needs
+    // six samples per GX pixel across (3840), while a 4:3 target needs five.
+    const int scale=std::clamp(std::max((h+479)/480,(w+639)/640),1,kMaxInternalScale);
     errors=0;
     log_start(true,"GX OpenGL requested %dx%d, EFB scale %d",w,h,scale);
     GLint limit=0, dual=0;

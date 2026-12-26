@@ -95,7 +95,7 @@ static void apply_options(void)
 {
     Ui *u=&app.ui;
     guest_tuning(&u->tune);
-    int limit=guest_options(u->volume,u->dead_zone,u->sensitivity,0,u->anisotropy);
+    int limit=guest_options(u->volume,u->dead_zone,u->sensitivity,u->widescreen,u->anisotropy);
     u->max_anisotropy=limit>0 ? limit : 1;
 #ifdef GCF_OPENGL
     gl_display_picture(u->picture);
@@ -118,7 +118,7 @@ static void boot(void)
     apply_options();
     app.ui.pack_installed=guest_texture_pack(app.data,app.ui.hd_textures)!=0;
     app.ui.pack_active=app.ui.pack_installed && app.ui.hd_textures;
-    int result=guest_boot(app.image,app.data,app.stats.active_height,0,app.user);
+    int result=guest_boot(app.image,app.data,app.stats.active_height,app.ui.widescreen,app.user);
     if (result<0) {
         fail(result==GUEST_SAVE_FAILED ? "Unable to open the memory card. Check storage and backups."
                                        : "Game startup failed. Check the disc revision and renderer log.");

@@ -35,7 +35,7 @@ constexpr AppPad neutral={0,128,128,128,128,0,0,1};
 struct Event { unsigned ms; AppPad pad; };
 struct Options {
     unsigned seconds=0, height=480;
-    bool sample=false;
+    bool sample=false,wide=true;
     std::vector<Event> input;
     std::vector<unsigned> snapshots;
 };
@@ -93,6 +93,7 @@ bool parse(int argc,char **argv,Options &o) {
     if (o.height<480 || o.height>2160) return false;
     while (i<argc) {
         std::string_view opt=argv[i++];
+        if (opt=="--standard") { o.wide=false; continue; }
         if (opt=="--sample") { o.sample=true; continue; }
         if (i==argc) return false;
         const char *arg=argv[i++];
@@ -165,12 +166,12 @@ bool run(const Options &o,const char *image,const char *dir) {
     std::vector<double> all,window;
     all.reserve(o.seconds*65);
     window.reserve(128);
-    guest_options(0,15,100,0,1);
+    guest_options(0,15,100,o.wide,1);
     guest_set_pads(pads);
     std::printf("host render=%up duration=%us mode=%s\n",o.height,o.seconds,
                 o.sample || !o.snapshots.empty() ? "diagnostic":"timed");
     const auto start=Clock::now(),until=start+seconds(o.seconds);
-    int boot=guest_boot(image,dir,o.height,0,1);
+    int boot=guest_boot(image,dir,o.height,o.wide,1);
     if (boot<0) { note("guest_boot failed",boot); return false; }
     std::printf("boot t=%.3f audio=%d\n",secs(Clock::now()-start),boot);
     if (o.sample) debug_sampler_start();
@@ -250,7 +251,7 @@ int main(int argc,char **argv) {
     Options options;
     if (!parse(argc,argv,options)) {
         std::fprintf(stderr,"Usage: %s ISO data-directory seconds [height=480] "
-                     "[--input script.txt] [--snapshots 3,10,25] [--sample]\n",argv[0]);
+                     "[--input script.txt] [--snapshots 3,10,25] [--sample] [--standard]\n",argv[0]);
         return 2;
     }
     if (!setup_valid_disc(argv[1])) { std::fputs("Wrong disc or revision\n",stderr); return 2; }
