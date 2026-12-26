@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// One guest per process, with GL exclusively owned by the display thread.
+#include "guest.h"
+#include "gl_display.h"
+#include "gl_hd.h"
+#include "gl_render.h"
+#include "hd.h"
+#include "pads.h"
+#include "runtime.h"
+#include "save_card.h"
+#include "sound.h"
+#include "gx/gl.h"
+#include <atomic>
+#include <cstdio>
+
+uint32_t boot_load(const char *);
+extern std::atomic<uint32_t> g_vi_retrace_count;
+
+namespace {
+std::atomic<unsigned> controls{(100u<<8)|15u};
+std::atomic<uint64_t> bindings{0};
+unsigned presented;
+int filter=1;
+bool gpu,started,wide;
+}
+
+int guest_boot(const char *image,const char *data,int height,int widescreen,int32_t user) {
+    if (started || !gl_display_active()) return -1;
+    g_save_dir=data;
+    g_memcard_path=save_card::select_profile(data,user);
+    if (!g_memcard_path) return GUEST_SAVE_FAILED;
+    for (auto &enabled:g_log_enabled) enabled=false;
+    mem_init();
+    wide=widescreen!=0;
+    char cache[600];
+    if (std::snprintf(cache,sizeof cache,"%s/gl-shaders.bin",data)>=int(sizeof cache)) return -1;
+    gpu=gl_render::configure(height,wide,cache);
+    if (!gpu) return -1;
+    gl_render::set_anisotropy(filter);
+    timing_init();
+    clock_set_scale(1.0);
+    uint32_t entry=boot_load(image);
+    if (entry!=GCF_ENTRY || !recomp_is_function(entry)) return -1;
+    if (!save_card::ready()) return GUEST_SAVE_FAILED;
+    GLint major=0,minor=0;
+    glGetIntegerv(GL_MAJOR_VERSION,&major);
+    glGetIntegerv(GL_MINOR_VERSION,&minor);
+    hd::start(glCompressedTexImage2D && (major>4 || (major==4 && minor>=2)),true);
+    gl_hd::start();
+    bool audio=audio_open();
+    started=true;
+    threads_start_boot(entry);
+    return audio ? 1 : 0;
+}
+
+unsigned guest_retraces() { return g_vi_retrace_count.load(); }
+unsigned guest_presented() { return presented; }
+unsigned guest_peak() { return audio_peak(); }
+
+int guest_options(int volume,int dead_zone,int sensitivity,int,int anisotropy) {
+    audio_set_volume(volume);
+    controls.store((unsigned(sensitivity)<<8)|unsigned(dead_zone));
+    filter=anisotropy;
+    if (!gpu) return 1;
+    gl_render::set_anisotropy(filter);
+    return gl_render::anisotropy_limit();
+}
+void guest_tuning(const Tuning *settings) { bindings.store(control_word(settings)); }
+void guest_set_pads(const AppPad pads[4]) {
+    const unsigned options=controls.load();
+    const uint64_t keys=bindings.load();
+    for (int i=0;i<4;++i)
+        pad_set_state(i,game_pad(pads[i],options&255,options>>8,keys));
+}
+FrameLayout guest_update(const AppPad pads[4],uint32_t *,int,int aa,int sharpness) {
+    if (pads) guest_set_pads(pads);
+    // Execute in order. A non-presenting batch can carry EFB writebacks,
+    // texture retirement or the first section of a split display copy.
+    for (int i=0;i<8;++i) {
+        auto batch=gx::take_batch(0);
+        if (i==0 || batch) gl_hd::pump(batch.get(),presented!=0);
+        if (!batch) break;
+        if (gl_render::submit(*batch)) {
+            ++presented;
+            break;
+        }
+    }
+    if (presented) gl_display_game(gl_render::texture(),wide,aa,sharpness);
+    return wide ? FRAME_WIDE : FRAME_STANDARD;
+}
+void guest_shutdown() {
+    if (started) {
+        threads_request_quit();
+        audio_close();
+    }
+    if (gpu) {
+        gl_hd::stop();
+        gl_render::shutdown();
+        gpu=false;
+    }
+    hd::stop();
+}

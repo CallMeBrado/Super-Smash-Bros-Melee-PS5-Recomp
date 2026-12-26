@@ -1,0 +1,13 @@
+name = "Super Smash Bros. Melee"
+title_id = "PPSA98994"
+version = "01.000.000"
+report_project = "melee-ps5"
+disc_id = "GALE01"
+disc_number = 0
+revision = 2
+entry = 0x8000522c
+dol_sha256 = "dc21504513424350bda17a7c65e82371b45112a5dfc1e9f2749a8b7ab0eff646"
+
+# A, B, X, Y, Z, L, R, Start, Up, Right, Down, Left
+buttons = ["Cross", "Circle", "Square", "Triangle", "R1", "L2", "R2", "Options", "Up", "Right", "Down", "Left"]
+wrap = []

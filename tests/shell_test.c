@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Mock the guest and setup service so the launcher can be tested without a disc.
+#include "app.h"
+#include "guest.h"
+#include "setup.h"
+#include "reports.h"
+#include "ui.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static unsigned frames, starts, stops, setups, packs;
+static int image_ready, pack_ready, fail_save, last_user;
+static AppPad inputs[4];
+static uint32_t screen[1080*1920];
+static uint64_t now;
+static const char *data_path;
+
+int setup_valid_disc(const char *file)
+{
+    return image_ready && strncmp(file,data_path,strlen(data_path))==0;
+}
+int setup_start(const char *path) { assert(!strcmp(path,data_path)); ++setups; return 1; }
+int setup_start_pack(const char *path) { assert(!strcmp(path,data_path)); ++packs; return 1; }
+void setup_poll(SetupStatus *out)
+{
+    *out=(SetupStatus){.complete=packs ? pack_ready : image_ready,.pack_only=packs!=0};
+}
+void setup_stop(void) {}
+void setup_draw(uint32_t *dst,int stride,const SetupStatus *state)
+{
+    assert(stride==1920);
+    dst[0]=state->pack_only ? 2 : 1;
+}
+int guest_boot(const char *image,const char *path,int height,int wide,int32_t user)
+{
+    assert(setup_valid_disc(image) && !strcmp(path,data_path));
+    assert(!wide && height==480);
+    ++starts; last_user=user;
+    return fail_save ? GUEST_SAVE_FAILED : 1;
+}
+unsigned guest_texture_pack(const char *path,int enabled)
+{
+    assert(!strcmp(path,data_path) && enabled);
+    return pack_ready ? 10 : 0;
+}
+void guest_shutdown(void) { ++stops; }
+void guest_tuning(const Tuning *t) { assert(control_word(t)); }
+unsigned guest_peak(void) { return 22; }
+unsigned guest_retraces(void) { return frames; }
+unsigned guest_presented(void) { return frames; }
+int guest_options(int volume,int dead,int sensitivity,int interp,int af)
+{
+    assert(volume==100 && dead==15 && sensitivity==100 && !interp && af==1);
+    return 8;
+}
+FrameLayout guest_update(const AppPad pads[4],uint32_t *dst,int stride,int aa,int sharp)
+{
+    assert(stride==1920 && !aa && !sharp);
+    memcpy(inputs,pads,sizeof inputs);
+    dst[0]=3;
+    return FRAME_STANDARD;
+}
+
+enum { UP=16, DOWN=64, LEFT=128, L1=0x400, R1=0x800, BACK=0x2000, X=0x4000, TOUCH=0x100000 };
+static void frame(unsigned buttons)
+{
+    AppPad p[4]={{buttons,128,128,128,128,0,0,1},{X,128,128,128,128,0,0,1}};
+    now+=510000;
+    app_frame(screen,1920,now,p);
+}
+static void press(unsigned key) { frame(key); frame(0); }
+static void ui_press(Ui *u,unsigned bits)
+{
+    ui_input(u,bits,now+=510000);
+    ui_input(u,0,now+=510000);
+}
+
+static void check_system_panel(Ui *ui)
+{
+    const int states[]={REPORTS_OFFLINE,REPORTS_FAILED,REPORTS_OFF,REPORTS_PENDING,REPORTS_DELIVERED};
+    uint32_t previous[960];
+    for (int i=0;i<5;i++) {
+        ui->report_status=states[i];
+        UiPanels out=ui_draw(ui,screen,1920,&(UiStats){0});
+        assert(out.count==1);
+        UiRect r=out.rects[0];
+        // Both lines of System help must fit inside the row margins.
+        for (int y=r.y+460;y<r.y+518;y++) {
+            const uint32_t *line=screen+1920*y+r.x;
+            for (int x=5;x<36;x++) assert(line[x]==line[5] && line[r.w-x-1]==line[5]);
+        }
+        // Delivery changes are visible and a disabled master hides stale status.
+        const uint32_t *status=screen+1920*(r.y+475)+r.x;
+        assert(r.w==960);
+        if (i) assert((memcmp(status,previous,sizeof previous)!=0)==ui->anonymous_logs);
+        memcpy(previous,status,sizeof previous);
+    }
+}
+
+static void check_reports(const char *ini)
+{
+    Ui ui,saved;
+    assert(remove(ini)==0);
+    ui_init(&ui,ini);
+    assert(ui.anonymous_logs && !ui.screenshots);
+    ui.open=1;
+    ui_press(&ui,L1);
+    ui_press(&ui,UP); ui_press(&ui,UP);
+    check_system_panel(&ui);
+    ui_press(&ui,X);
+    ui_init(&saved,ini);
+    assert(saved.anonymous_logs && saved.screenshots);
+    ui_press(&ui,UP); ui_press(&ui,UP);
+    check_system_panel(&ui);
+    ui_press(&ui,LEFT);
+    ui_init(&saved,ini);
+    assert(!saved.anonymous_logs && !saved.screenshots);
+    ui_press(&ui,DOWN); ui_press(&ui,DOWN);
+    ui_press(&ui,X); ui_press(&ui,LEFT);
+    assert(!ui.anonymous_logs && !ui.screenshots);
+    check_system_panel(&ui);
+    ui_press(&ui,UP); ui_press(&ui,UP);
+    ui_press(&ui,X);
+    ui_init(&saved,ini);
+    assert(saved.anonymous_logs && !saved.screenshots);
+
+    // A failed write cannot turn sharing on. Opt-outs apply immediately.
+    char invalid[512];
+    snprintf(invalid,sizeof invalid,"%s/settings.ini",ini);
+    ui.ini_path=invalid;
+    ui_press(&ui,DOWN); ui_press(&ui,DOWN);
+    ui_press(&ui,X);
+    assert(ui.save_failed && !ui.screenshots);
+    ui_press(&ui,UP); ui_press(&ui,UP);
+    ui_press(&ui,X);
+    assert(ui.save_failed && !ui.anonymous_logs);
+    ui_press(&ui,X);
+    assert(ui.save_failed && !ui.anonymous_logs);
+
+    static const struct { const char *data; int logs,shots; } cases[]={
+        {"game_screenshots=1\nanonymous_logs=1",1,1},
+        {"game_screenshots=1\nanonymous_logs=0\n",0,0},
+        {"game_screenshots=1\n",0,0},
+        {"anonymous_logs=2\ngame_screenshots=1\n",0,0},
+        {"anonymous_logs=1x\ngame_screenshots=1\n",0,0},
+        {"anonymous_logs=0\nanonymous_logs=1\ngame_screenshots=1\n",0,0},
+        {"anonymous_logs=1\ngame_screenshots=-1\n",1,0},
+        {"anonymous_logs=1\ngame_screenshots=1!\n",1,0},
+        {"anonymous_logs=1\ngame_screenshots=0\ngame_screenshots=1\n",1,0},
+    };
+    for (size_t i=0;i<sizeof cases/sizeof cases[0];i++) {
+        FILE *file=fopen(ini,"w");
+        assert(file && fputs(cases[i].data,file)>=0 && fclose(file)==0);
+        ui_init(&saved,ini);
+        assert(saved.anonymous_logs==cases[i].logs && saved.screenshots==cases[i].shots);
+    }
+    // Neither an embedded NUL nor a truncated line may hide trailing bytes.
+    for (int padding=0;padding<=200;padding+=200) {
+        FILE *file=fopen(ini,"wb");
+        assert(file && fprintf(file,"anonymous_logs=1\ngame_screenshots=1%*c!",padding,padding ? ' ' : 0)>0);
+        assert(fclose(file)==0);
+        ui_init(&saved,ini);
+        assert(!saved.anonymous_logs && !saved.screenshots);
+    }
+}
+
+int main(void)
+{
+    // A separate directory avoids touching a user's real settings.
+    char tmp[]="build/ui-XXXXXX";
+    data_path=mkdtemp(tmp);
+    assert(data_path);
+    app_init("empty",data_path,60);
+    app_save_user(10);
+    frame(0);
+    assert(app_launch_ready() && setups==1 && !starts && screen[0]==1);
+    image_ready=1;
+    frame(X);
+    assert(!app_launch_ready() && starts==1 && !inputs[0].buttons);
+    frames=1;
+    frame(0);
+    assert(app_launch_ready() && screen[0]==3 && last_user==10);
+    app_save_user(12);
+    frame(TOUCH); frame(TOUCH); frame(TOUCH); frame(0);
+    assert(!inputs[0].buttons && inputs[1].buttons==X);
+    press(L1); press(DOWN); press(DOWN); press(DOWN); press(X);
+    assert(packs==1 && screen[0]==2);
+    pack_ready=1;
+    press(BACK); press(BACK);
+    frame(X);
+    assert(screen[0]==3 && inputs[0].buttons==X);
+    app_shutdown();
+    assert(stops==1);
+
+    app_init("empty",data_path,60);
+    app_save_user(11);
+    frame(0);
+    assert(last_user==11 && starts==2 && setups==1 && app_target_fps()==60);
+    app_shutdown();
+    fail_save=1;
+    app_init("empty",data_path,60);
+    frame(0);
+    assert(app_launch_ready() && starts==3 && screen[0]==0);
+    app_shutdown();
+    assert(stops==2);
+    app_init("empty",data_path,60);
+    app_save_user(-1);
+    frame(0);
+    assert(starts==3 && app_launch_ready() && screen[0]==0);
+    app_shutdown();
+
+    char ini[256],log[256];
+    snprintf(ini,sizeof ini,"%s/port-settings.ini",data_path);
+    snprintf(log,sizeof log,"%s/boot.log",data_path);
+    Ui ui;
+    ui_init(&ui,ini);
+    assert(ui.hd_textures && ui.render_height==480 && ui.target_fps==60);
+    ui.open=1;
+    ui_press(&ui,DOWN); ui_press(&ui,LEFT);
+    assert(ui.render_height==2160);
+    ui_press(&ui,R1); ui_press(&ui,R1); ui_press(&ui,R1);
+    ui_press(&ui,DOWN); ui_press(&ui,X);
+    assert(ui.listen);
+    ui_press(&ui,1u<<default_keys[1]);
+    assert(!ui.listen && ui.tune.keys[0]==default_keys[1] && ui.tune.keys[1]==default_keys[0]);
+    ui_init(&ui,ini);
+    assert(ui.tune.keys[0]==default_keys[1] && ui.render_height==2160);
+    // Invalid, duplicate map entries cannot leak bad keys into rendering.
+    FILE *f=fopen(ini,"w");
+    assert(f);
+    fprintf(f,"bind_a = 3\nbind_b = 3\nrender_height = 42\ntrigger = 9999\n");
+    assert(fclose(f)==0);
+    ui_init(&ui,ini);
+    assert(!memcmp(ui.tune.keys,default_keys,BIND_COUNT) && ui.render_height==480 && ui.tune.trigger==234);
+    ui.open=ui.show_debug=ui.show_fps=1;
+    UiStats stats={.gx_fps=59.94f,.display_hz=60,.active_height=480};
+    for (int i=0;i<5;i++) {
+        UiPanels out=ui_draw(&ui,screen,1920,&stats);
+        assert(out.count==3);
+        for (int j=0;j<out.count;j++) {
+            UiRect r=out.rects[j];
+            assert(r.x>=0 && r.y>=0 && r.x+r.w<=1920 && r.y+r.h<=1080);
+        }
+        ui_press(&ui,R1);
+    }
+    check_reports(ini);
+    assert(remove(ini)==0 && remove(log)==0 && rmdir(data_path)==0);
+    puts("Setup, splash, user handoff, input capture, texture install, remapping, reporting and HUD passed");
+}

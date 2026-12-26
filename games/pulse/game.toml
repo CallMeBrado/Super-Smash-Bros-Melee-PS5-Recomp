@@ -1,0 +1,10 @@
+name = "Pulse"
+report_project = "pulse-ps5"
+title_id = "PPSA98991"
+version = "01.000.000"
+disc_id = "GCFD01"
+disc_number = 0
+revision = 0
+entry = 0x80004000
+dol_sha256 = "5ca3ed39f15e49dc96581fc8b659c62fed03c27d1223128adf45e1a34a2e2224"
+wrap = [0x80004000]

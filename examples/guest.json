@@ -1,0 +1,4 @@
+{
+  "sdk": ".local/toolchain/sdk",
+  "zig": ".local/zig/zig.exe"
+}

@@ -1,0 +1,126 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include <unistd.h>
+/* Local development harness. Opt in for one launch only with benchmark.once.
+ * First line is a duration in seconds, then optional "first_GX last_GX mask"
+ * rows. A physical button cancels scripted input for the rest of this run. */
+static struct {
+    uint64_t start, end, window, last_frame, last_swap;
+    unsigned total, gx, vi, count, gaps[256], swaps, worst_swap;
+    unsigned draw, slow, frames, events, read_pending, captured;
+    struct { unsigned first,last,buttons; } event[32];
+    int active, scripted;
+} bench;
+
+static void benchmark_start(int enabled)
+{
+    if (!enabled) return;
+    FILE *f=fopen(DATA_DIR "/benchmark.once","r");
+    if (!f) return;
+    unsigned duration=0;
+    if (fscanf(f,"%u",&duration)==1 && duration>=5 && duration<=300) {
+        for (unsigned i=0;i<32;i++) {
+            unsigned a,b,buttons;
+            if (fscanf(f,"%u%u%x",&a,&b,&buttons)!=3 || !a || a>b || b-a>120 || buttons>65535) break;
+            bench.event[i].first=a;
+            bench.event[i].last=b;
+            bench.event[i].buttons=buttons;
+            bench.events++;
+        }
+    }
+    fclose(f);
+    if (unlink(DATA_DIR "/benchmark.once") || duration<5 || duration>300) return;
+    f=fopen(DATA_DIR "/perf.csv","w");
+    if (!f) return;
+    fprintf(f,"elapsed_us,window_us,gx,vi,output,last_frame,p50_us,p95_us,p99_us,max_us,over25,max_draw_us,max_swap_us,capture\n");
+    fclose(f);
+    bench.window=bench.start=time_us();
+    bench.end=bench.start+duration*1000000ULL;
+    bench.active=1;
+    bench.scripted=bench.events>0;
+}
+
+static int benchmark_pad(AppPad *pad)
+{
+    if (!bench.active || !bench.scripted) return 0;
+    if (pad->buttons || pad->lx<88 || pad->lx>168 || pad->ly<88 || pad->ly>168) {
+        if (pad->connected) { bench.scripted=0; return 0; }
+    }
+    if (!pad->connected) *pad=(AppPad){0,128,128,128,128,0,0,1};
+    unsigned n=guest_presented();
+    for (unsigned i=0;i<bench.events;i++)
+        if (n>=bench.event[i].first && n<=bench.event[i].last)
+            pad->buttons=bench.event[i].buttons;
+    return 1;
+}
+
+static int benchmark_compare(const void *a,const void *b)
+{
+    unsigned x=*(const unsigned*)a,y=*(const unsigned*)b;
+    return (x>y)-(x<y);
+}
+
+static unsigned benchmark_quantile(unsigned percent)
+{
+    return bench.count ? bench.gaps[(bench.count*percent+99)/100-1] : 0;
+}
+
+static void benchmark_frame(uint64_t before,uint64_t rendered,uint64_t swapped)
+{
+    if (!bench.active) return;
+    unsigned n=guest_presented();
+    if (n!=bench.frames) {
+        if (bench.last_frame && bench.count<256) {
+            unsigned dt=(unsigned)(swapped-bench.last_frame);
+            bench.gaps[bench.count++]=dt;
+            if (dt>25000) bench.slow++;
+        }
+        bench.last_frame=swapped;
+        bench.frames=n;
+    }
+    bench.swaps++;
+    if (rendered-before>bench.draw) bench.draw=(unsigned)(rendered-before);
+    if (swapped-rendered>bench.worst_swap) bench.worst_swap=(unsigned)(swapped-rendered);
+    if (swapped-bench.window<1000000 && swapped<bench.end) return;
+    unsigned vi=guest_retraces();
+    qsort(bench.gaps,bench.count,sizeof(unsigned),benchmark_compare);
+    FILE *f=fopen(DATA_DIR "/perf.csv","a");
+    if (f) {
+        fprintf(f,"%llu,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                (unsigned long long)(swapped-bench.start),(unsigned long long)(swapped-bench.window),
+                n-bench.gx,vi-bench.vi,bench.swaps,n,benchmark_quantile(50),benchmark_quantile(95),
+                benchmark_quantile(99),benchmark_quantile(100),bench.slow,bench.draw,bench.worst_swap,bench.captured);
+        fclose(f);
+    }
+    bench.window=swapped;
+    bench.vi=vi;
+    bench.gx=n;
+    bench.count=bench.slow=bench.swaps=bench.draw=bench.worst_swap=bench.captured=0;
+    if (swapped>=bench.end) {
+        bench.active=0;
+        if (bench.read_pending==2) gl_display_cancel_game();
+    } else if (!bench.read_pending && !unlink(DATA_DIR "/capture.once")) {
+        bench.read_pending=1;
+    }
+}
+
+/* Only a manual marker during an offline benchmark can request a frame.
+ * Exclude its window from timing analysis. The PS5 never sends it anywhere. */
+static void benchmark_readback(void)
+{
+    static unsigned char rgb[480*270*3];
+    if (!bench.active || !bench.read_pending) return;
+    bench.captured=1;
+    if (bench.read_pending==1) {
+        if (gl_display_request_game(480,270)) bench.read_pending=2;
+        return;
+    }
+    int ready=gl_display_take_game(rgb,480,270);
+    if (!ready) return;
+    bench.read_pending=0;
+    if (ready<0) return;
+    FILE *f=fopen(DATA_DIR "/capture.tmp","wb");
+    if (!f) return;
+    int ok=fprintf(f,"P6\n480 270\n255\n")>0 && fwrite(rgb,1,sizeof rgb,f)==sizeof rgb;
+    if (fclose(f)==0 && ok) rename(DATA_DIR "/capture.tmp",DATA_DIR "/capture.ppm");
+}

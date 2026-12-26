@@ -1,0 +1,27 @@
+# Melee controls and profiling
+
+The defaults map A/B/X/Y to Cross/Circle/Square/Triangle, Start to Options,
+Z to R1, L/R to the analog triggers, and C-stick to the right stick.
+Use the original 4:3 aspect ratio and 60 Hz cap for a baseline.
+
+Only builds compiled with `--benchmark` include the test harness. When
+reporting is off, place a `benchmark.once` file in `/data/gcf-ppsa98994/`
+before launch. For a measurement with real input, use a single line such
+as `120` for a two-minute run. Duration must be 5–300 seconds.
+
+Optional additional lines hold the first and last rendered frame numbers
+and a hexadecimal DualSense mask, separated by spaces. For example,
+`130 140 4000` presses Cross from frame 130 through 140. Only use scripts
+on a test card since they can select menu actions. Physical button input
+or a left stick movement cancels automation.
+
+The PS5 writes `perf.csv` locally. Divide GX, VI and output counts by
+the window duration in seconds to distinguish new guest frames, clock
+progress and display updates. Frame intervals are in microseconds. During a
+test `capture.once` requests a single 480×270 frame at `capture.ppm`.
+Discard rows marked as captures from timing comparisons. No capture or
+script runs on an ordinary launch.
+
+Host input scripts for `build.py bench --input` use milliseconds relative
+to the first GX frame, a hexadecimal mask, and optionally six decimal bytes
+for left X/Y, right X/Y and L2/R2. Add a later zero-mask row to release.

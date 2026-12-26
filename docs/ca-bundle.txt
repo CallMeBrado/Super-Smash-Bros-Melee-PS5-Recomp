@@ -1,0 +1,9 @@
+The trust bundle is derived from Mozilla's NSS root certificate data,
+available under the Mozilla Public License 2.0.
+https://www.mozilla.org/MPL/2.0/
+
+Snapshot of December 3, 2026 distributed by the curl project
+https://curl.se/ca/cacert-2026-12-03.pem
+
+tools/trust_roots.py verifies this snapshot and packages its public
+certificates as a C string. Local keys and credentials are excluded.
