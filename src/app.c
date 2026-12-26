@@ -2,6 +2,9 @@
 #include "app.h"
 #include "game_config.h"
 #include "guest.h"
+#ifdef MELEE_ONLINE
+#include "arena/arena.h"
+#endif
 #include "reports.h"
 #include "setup.h"
 #include "ui.h"
@@ -126,6 +129,9 @@ static void boot(void)
         return;
     }
     app.booted=true;
+#ifdef MELEE_ONLINE
+    arena_init(app.data,app.user);
+#endif
     app.stats.audio_active=result>0;
     apply_options();
     record(result ? "Started with audio" : "Started without audio");
@@ -170,7 +176,11 @@ static void sample_stats(const AppPad pads[4], uint64_t now)
 static void report_frame(uint64_t now)
 {
     int state=app.stage==FAILED ? -1 : app.stage==RUNNING ? 2 : 1;
-    bool allow=app.ui.anonymous_logs && app.ui.screenshots && !app.ui.open &&
+    bool allow=
+#ifdef MELEE_ONLINE
+               !arena_active() &&
+#endif
+               app.ui.anonymous_logs && app.ui.screenshots && !app.ui.open &&
                !app.pack_setup && state==2 && app.booted;
 #ifndef GCF_OPENGL
     allow=false;
@@ -233,7 +243,14 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4])
 #ifdef GCF_GUEST
     if (app.stage==LOADING && !app.booted) boot();
     if (app.booted) {
-        int consume=app.stage==RUNNING && !app.block_input && ui_input(&app.ui,buttons,now);
+        int consume=0;
+        if (app.stage==RUNNING && !app.block_input) {
+#ifdef MELEE_ONLINE
+            if (!app.ui.open) consume=arena_input(pads[0],now);
+            if (!arena_active() && !consume)
+#endif
+            consume=ui_input(&app.ui,buttons,now);
+        }
         if (app.ui.open) apply_options();
         if (app.ui.upload_pack) {
             app.ui.upload_pack=0;
@@ -280,6 +297,9 @@ void app_shutdown(void)
 {
 #ifdef GCF_OPENGL
     if (app.ticket) gl_display_cancel_game();
+#endif
+#ifdef MELEE_ONLINE
+    if (app.booted) arena_shutdown();
 #endif
     reports_shutdown();
     if (app.stage==SETUP || app.pack_setup) setup_stop();

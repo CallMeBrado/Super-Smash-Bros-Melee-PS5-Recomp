@@ -288,6 +288,10 @@ int main(int argc,char **argv) {
     auto menu=display(480,0x1000,0);
     menu.states[0].viewport[1]=-240.f;
     assert(!melee::widen(menu) && menu.states[0].proj[0]==1.f);
+    auto vs=marker(0);
+    vs.states[0].proj[4]=-1.f/29999.f;
+    vs.states[0].proj[5]=-30000.f/29999.f;
+    assert(melee::widen(vs) && vs.states[0].proj[0]==.75f);
     auto layers=marker(0);
     auto shadow=layers.states.front();
     shadow.viewport[0]=128;

@@ -14,12 +14,14 @@ inline bool full_view(const gx::PixelState &s)
 
 inline bool stage_camera(const gx::PixelState &s)
 {
-    // GALE01's gameplay frustum uses near=0.1 and far=16384. The lens
+    // GALE01 uses near/far 0.1/16384 or 1/30000 on VS stages. The lens
     // angle changes during zooms, including the opening close-ups. The
     // HUD, menus and movies use different depth ranges.
     const auto *p=s.proj;
-    return full_view(s) && p[6]==0 && std::abs(p[4]+.1f/(16384.f-.1f))<1.e-7f &&
-           std::abs(p[5]+.1f)<.0001f;
+    if (!full_view(s) || p[6]!=0) return false;
+    const bool standard=std::abs(p[4]+.1f/(16384.f-.1f))<1.e-7f && std::abs(p[5]+.1f)<.0001f;
+    const bool versus=std::abs(p[4]+1.f/29999.f)<1.e-7f && std::abs(p[5]+1.f)<.0001f;
+    return standard || versus;
 }
 
 inline bool widen(gx::Batch &batch)

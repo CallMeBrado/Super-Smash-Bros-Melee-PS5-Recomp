@@ -711,12 +711,24 @@ static void hud_panel(Canvas c, UiRect r)
     fill(c, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 0xff101010);
 }
 
+#ifdef MELEE_ONLINE
+#include "arena/view.inc"
+#endif
+
 UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stats)
 {
     enum { EDGE=12, TOP=6, BAR=30 };
     UiPanels panels={0};
     Canvas c={pixels,stride};
     if (ui->open) panels.rects[panels.count++]=menu(c,ui,stats);
+#ifdef MELEE_ONLINE
+    else {
+        ArenaView arena;
+        arena_snapshot(&arena);
+        UiRect box=arena_draw(c,&arena);
+        if (box.w) panels.rects[panels.count++]=box;
+    }
+#endif
     if (ui->show_fps && stats->gx_fps+stats->generated_fps>0.f) {
         char fps[16];
         snprintf(fps,sizeof fps,"FPS %.1f",stats->gx_fps+stats->generated_fps);

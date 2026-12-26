@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 #include <unistd.h>
+#include "arena/arena.h"
 extern uint64_t melee_scene(void);
 extern void melee_test_stage(unsigned);
 /* Local development harness. Opt in for one launch only with benchmark.once.
@@ -15,6 +16,10 @@ static struct {
 } bench;
 
 extern unsigned melee_eligible(void);
+
+static int arena_mode,arena_phase,arena_page=-1;
+static uint64_t arena_next;
+int melee_test_online(void) { return arena_mode; }
 
 static void benchmark_start(int enabled)
 {
@@ -59,9 +64,20 @@ static void benchmark_start(int enabled)
     bench.end=bench.start+duration*1000000ULL;
     bench.active=1;
     bench.scripted=bench.events>0;
+    f=fopen(DATA_DIR "/arena.once","r");
+    if (f) {
+        int size=0;
+        int ok=fscanf(f,"%d",&size);
+        fclose(f);
+        if (!unlink(DATA_DIR "/arena.once") && ok==1 && (size==2 || size==4)) {
+            arena_mode=size;
+            bench.scripted=1;
+            unlink(DATA_DIR "/arena-test.log");
+        }
+    }
 }
 
-static int benchmark_pad(AppPad *pad)
+static int benchmark_pad(AppPad *pad,uint64_t now)
 {
     if (!bench.active || !bench.scripted) return 0;
     if (pad->buttons || pad->lx<88 || pad->lx>168 || pad->ly<88 || pad->ly>168) {
@@ -69,6 +85,38 @@ static int benchmark_pad(AppPad *pad)
     }
     if (!pad->connected) *pad=(AppPad){0,128,128,128,128,0,0,1};
     unsigned n=guest_presented();
+    if (arena_mode) {
+        ArenaView v;
+        arena_snapshot(&v);
+        if (arena_page!=v.screen) {
+            FILE *f=fopen(DATA_DIR "/arena-test.log","a");
+            if (f) {
+                fprintf(f,"page=%d code=%s count=%d stage=%d xp=%u wins=%u losses=%u %s\n",
+                        v.screen,v.code,v.count,v.stage,v.stats.xp,v.stats.wins,v.stats.losses,v.notice);
+                fclose(f);
+            }
+            arena_page=v.screen;
+        }
+        if (v.screen==ARENA_PLAY) {
+            pad->lx=255;
+            return 1;
+        }
+        if (now>=arena_next) {
+            if (!arena_phase && n>200 && v.available) {pad->buttons=0x1000;arena_phase=1;}
+            else if (arena_phase==1 && v.screen==ARENA_HOME && v.connected) {
+                if (arena_mode==4 && !v.cursor) pad->buttons=64;
+                else {pad->buttons=0x8000;arena_phase=2;}
+            } else if (arena_phase==2 && v.screen==ARENA_PICK) {pad->buttons=0x4000;arena_phase=3;}
+            else if (arena_phase==3 && v.screen==ARENA_LOBBY) {
+                int stage=0;
+                for (int j=0;j<4;j++) if (v.stages[j]==31 || v.stages[j]==32) stage=j;
+                if (v.cursor!=stage) pad->buttons=32;
+                else {pad->buttons=0x4000;arena_phase=4;}
+            }
+            arena_next=now+250000;
+        }
+        return 1;
+    }
     for (unsigned i=0;i<bench.events;i++)
         if (n>=bench.event[i].first && n<=bench.event[i].last) {
             pad->buttons=bench.event[i].buttons;

@@ -141,6 +141,15 @@ static void refresh_users(void)
     }
 }
 
+#ifdef MELEE_ONLINE
+int melee_online_user(int32_t owner,char name[64])
+{
+    if (launch_user()!=owner || owner<0 || owner==0xff) return 0;
+    memset(name,0,64);
+    return sceUserServiceGetUserName(owner,name,63)>=0;
+}
+#endif
+
 static void sample_pads(AppPad pads[4], int owner)
 {
     for (int i = 0; i < 4; ++i) {
@@ -342,7 +351,7 @@ int main(void)
         AppPad pads[4];
         read_pads(now,pads);
 #ifdef MELEE_BENCH
-        benchmark_pad(&pads[0]);
+        benchmark_pad(&pads[0],now);
 #endif
         app_frame(pixels,FRAME_W,now,pads);
 #ifdef GCF_OPENGL

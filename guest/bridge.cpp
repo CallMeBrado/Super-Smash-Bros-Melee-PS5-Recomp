@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One guest per process, with GL exclusively owned by the display thread.
 #include "guest.h"
+#ifdef MELEE_ONLINE
+#include "arena/arena.h"
+#endif
 #include "gl_display.h"
 #include "gl_hd.h"
 #ifdef MELEE_WIDESCREEN
@@ -101,8 +104,18 @@ void guest_tuning(const Tuning *settings) { bindings.store(control_word(settings
 void guest_set_pads(const AppPad pads[4]) {
     const unsigned options=controls.load();
     const uint64_t keys=bindings.load();
-    for (int i=0;i<4;++i)
-        pad_set_state(i,game_pad(pads[i],options&255,options>>8,keys));
+    for (int i=0;i<4;++i) {
+        auto p=game_pad(pads[i],options&255,options>>8,keys);
+#ifdef MELEE_ONLINE
+        if (!i) {
+            uint64_t mask=p.buttons&0xfff;
+            for (uint8_t b:{uint8_t(p.stick_x-128),uint8_t(p.stick_y-128),uint8_t(p.cstick_x-128),
+                           uint8_t(p.cstick_y-128),p.trig_l,p.trig_r}) mask=mask*256+b;
+            arena_pad(mask);
+        }
+#endif
+        pad_set_state(i,p);
+    }
 }
 FrameLayout guest_update(const AppPad pads[4],uint32_t *,int,int aa,int sharpness) {
     if (pads) guest_set_pads(pads);

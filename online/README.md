@@ -1,0 +1,97 @@
+# Melee Online Play
+
+## Playing a match
+
+Open Online Play with Triangle at the title screen or main menu. The count
+shows connected online profiles, including fighters already playing.
+Choose 1v1 or 2v2 with the D-pad or left stick.
+
+| Button | Action |
+| --- | --- |
+| Cross | Find a public match in the selected mode |
+| Square | Host a private room and get a six-digit code |
+| Triangle | Enter a code in the same mode as the host |
+| Circle | Back out of selection or leave the room |
+
+Use the D-pad to change a digit and Cross to enter it. Square deletes a digit.
+Pick a fighter with the D-pad and confirm with Cross. The last fighter is
+remembered for each console profile. Each console supplies one fighter.
+In doubles, P1 and P3 play red and P2 and P4 play blue. Square changes teams
+while the other team has space.
+
+Vote with the D-pad and Cross. The server draws four choices from Battlefield,
+Final Destination, Fountain of Dreams, Pokémon Stadium, Dream Land and
+Yoshi's Story. Once the room fills, voting ends after 12 seconds or as soon as
+everyone votes. The highest vote count wins. Ties are random.
+
+Each fighter starts with three stocks. Items are off. At the 18,000-update
+limit (about five minutes including entry), remaining team stocks decide
+the winner. Lower combined damage on surviving fighters breaks ties, with
+equal damage scored as a draw. Hold Options for 1.5 seconds to leave.
+Leaving during a live match after 180 updates normally forfeits the match
+for the team. Disconnects before then cancel the match. If results are
+already being checked, a missing result cancels the match.
+
+Results stay up for eight seconds. Private rooms keep their code, players
+and fighter choices for another vote. Public matches return to Online Play.
+Circle exits the results screen early.
+
+## Records and identity
+
+My Stats shows wins, losses, W/L, KOs, falls, singles, doubles, draws,
+forfeits, XP and level. A recorded match awards 10 XP plus 20 for a win
+and 2 per opponent KO. The player who forfeits receives no XP. Forfeits
+award no KO or fall credit. Each 100 XP adds a level. Both public and
+private games count.
+
+Opening Online Play connects to `wss://melee.callmebrado.xyz/match`.
+The client sends a random 32-byte credential and the local PS5 user name.
+Room members see that name, the selected fighter, vote, level and record.
+The relay receives inputs, periodic gameplay checks and results. Its
+SQLite database stores a hash of the credential, player totals and match
+summaries. The player table omits display names and console user IDs.
+Online Play works with diagnostic reporting disabled. The port suppresses
+diagnostic screenshots during Online Play.
+
+The key and fighter preference are in
+`/data/gcf-ppsa98994/profiles/<local-user>/arena.key` and `fighter.ini`.
+Keep the key private and preserve it during updates. Deleting it loses
+access to that profile's online record. PSN sign-in on a different console
+does not recover the key. Online results are separate from offline saves.
+
+## Network behavior and test coverage
+
+Each console runs the match locally. The server relays one ordered set of
+inputs per game update, with five updates of input delay (about 83 ms).
+A slow peer can stall play. Rollback and mid-match reconnection are not
+implemented. Rendering at 120 Hz adds interpolated images while the input
+and gameplay clock remains about 60 Hz. The relay cancels mismatched
+gameplay checks or conflicting results. It does not simulate the game or
+independently validate a whole match. Treat the records as casual play.
+
+One PS5 and three independent host copies of GALE01 revision 2 completed
+two scripted doubles matches through the public endpoint. The PS5 also
+completed singles and a private rematch, and its test profile persisted
+through a relay restart. Two host clients verified KO credit. Four physical
+consoles, unrestricted human play, distant networks, and every fighter and
+stage combination still need testing.
+
+For local checks, run `python -B online/test_server.py` with the aiohttp
+version from the Dockerfile. Run `sh tests/check_melee.sh` in a configured
+Linux or WSL checkout. The client test uses a fake transport and isolated
+profile. Neither test requires the deployed service.
+
+## Running the relay
+
+Use one instance. Rooms live in memory and the named `records` volume
+keeps `/data/arena.sqlite3` across replacements. Back up SQLite with its
+backup API or stop the service before copying the volume. Restarting
+interrupts active rooms. Keep the volume when updating.
+
+From this directory run `docker compose up -d --build`. By default the
+published port is `127.0.0.1:31944`. Set `MELEE_BIND` to the private host
+address accessible to Nginx Proxy Manager when running the proxy separately.
+Forward HTTP to that address on port 31944 with WebSocket support enabled
+and a valid public TLS certificate. Check `/healthz` for an HTTP 200 with
+`ok`. A complete connection test also needs the WebSocket upgrade at
+`/match`. The client hostname is set in `src/arena/socket.inc`.

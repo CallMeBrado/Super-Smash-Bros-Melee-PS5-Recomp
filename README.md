@@ -4,6 +4,19 @@ Experimental native homebrew build using the GameCube PS5 Recomp Framework
 at revision 1126ab9. This port targets the North American GALE01 revision 2
 disc only. The ISO and translated game code stay local.
 
+## Online Play (beta)
+
+Press **Triangle** when the Online Play prompt appears on the title or main
+menu. Highlight **1v1** or **2v2**. Press **Cross** for a public match,
+**Square** to host or **Triangle** to enter a six-digit private room code.
+Choose your fighter and vote for a stage. Doubles requires four consoles
+with one player on each. Choose **My Stats** to see your record.
+
+Online Play connects to `melee.callmebrado.xyz` and shows your local
+PS5 user name to the room. The service saves results using a separate key
+for each local profile. See [online rules, records and testing](online/README.md)
+before playing. Use the same build on every console.
+
 ## Widescreen
 
 Fights default to 16:9. The renderer draws more of the stage to the left

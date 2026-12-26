@@ -312,4 +312,8 @@ int https_post(const char *host,unsigned port,const char *path,const char *conte
     if (*cancel || !status) { reply[0]=0; return 0; }
     return status;
 }
+
+#ifdef MELEE_ONLINE
+#include "arena/socket.inc"
+#endif
 #endif

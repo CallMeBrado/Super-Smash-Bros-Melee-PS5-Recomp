@@ -166,6 +166,9 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
         lang = ['-std=c++20', '-fno-exceptions', '-fno-rtti'] if p.suffix == '.cpp' else ['-std=gnu11']
         cmd = [*cc, *flags, *lang]
         changed = max(guest_stamp if p.parent == gen else stamp, p.stat().st_mtime_ns)
+        if ps5 and slug=='melee' and p in (Path('platform/ps5.c'), Path('guest/bridge.cpp'), adapter/'arena.cpp',
+                                           Path('src/arena_client.c'),Path('src/https_post.c'),Path('src/app.c'),Path('src/ui.c')):
+            cmd += ['-DMELEE_ONLINE']
         if ps5 and p in (Path('src/https_post.c'), Path('src/reports.c')):
             cmd += ['-DGCF_HTTPS', '-I'+str(roots), *secure_transport.flags()]
             changed = max(changed, tls_stamp)
@@ -173,7 +176,7 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
             cmd.append('-DMELEE_WIDESCREEN')
         if slug=='melee' and p==Path('guest/bridge.cpp'):
             cmd.append('-DMELEE_REALTIME')
-        if ps5 and slug=='melee' and p in (Path('platform/ps5.c'),Path('platform/gcn_system.cpp'),adapter/'scene.cpp') and benchmark:
+        if ps5 and slug=='melee' and p in (Path('platform/ps5.c'),Path('platform/gcn_system.cpp'),Path('src/arena_client.c'),adapter/'scene.cpp') and benchmark:
             cmd.append('-DMELEE_BENCH')
         if ps5 and slug=='melee' and p in (Path('guest/bridge.cpp'), gl/'gx_gl.cpp', Path('src/ui.c')):
             cmd.append('-DMELEE_INTERPOLATION')
@@ -209,6 +212,8 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
     tmp.replace(archive)
     wraps = [f'--wrap=fn_{addr:08X}' for addr in cfg.get('wrap', [])]
     if ps5:
+        if slug=='melee':
+            wraps.extend('--wrap=fn_'+a for a in ('800198E0','8001CDB4','801A55EC','8016E934','801B15C8'))
         if benchmark and slug=='melee':
             wraps.extend(['--wrap=fn_8033DB4C','--wrap=fn_80380580'])
         from tools import ps5 as native_link
