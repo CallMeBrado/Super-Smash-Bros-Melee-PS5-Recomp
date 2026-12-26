@@ -25,3 +25,20 @@ script runs on an ordinary launch.
 Host input scripts for `build.py bench --input` use milliseconds relative
 to the first GX frame, a hexadecimal mask, and optionally six decimal bytes
 for left X/Y, right X/Y and L2/R2. Add a later zero-mask row to release.
+
+The final columns record the guest scene at GXCopyDisp and, when relevant,
+the match controller's frame count. Both scene fields are hexadecimal.
+
+| Major / minor | Scene |
+| --- | --- |
+| 00 / 00 | Title |
+| 01 / 00 | Menu |
+| 02 / 00, 01, 02 | VS character select, stage select, fight |
+| 18 / 00 | Opening movie |
+| 18 / 01, 03 | CPU exhibition fights |
+| 18 / 02, 04, 05 | Title loop, tutorial, special movie |
+| 1c / 02 | Training fight |
+
+The match frame count is sampled on the guest thread. It can be a few
+frames ahead of display. Measure differences inside a scene and exclude
+the transition windows when comparing steady-state rates.

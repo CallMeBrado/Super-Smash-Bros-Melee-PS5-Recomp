@@ -275,7 +275,14 @@ static void draw_scene(int width,int height,int mode)
         glClear(GL_COLOR_BUFFER_BIT);
     }
     glViewport(dx,0,width-2*dx,height);
+    // The console driver rasterizes the oversized blit triangle past the
+    // right edge of a sub-viewport. Constrain both scanout and readback.
+    if (dx) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(dx,0,width-2*dx,height);
+    }
     glDrawArrays(GL_TRIANGLES,0,3);
+    if (dx) glDisable(GL_SCISSOR_TEST);
     glBindSampler(0,0);
 }
 

@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 #include <unistd.h>
+extern uint64_t melee_scene(void);
 /* Local development harness. Opt in for one launch only with benchmark.once.
  * First line is a duration in seconds, then optional "first_GX last_GX mask"
  * rows. A physical button cancels scripted input for the rest of this run. */
 static struct {
-    uint64_t start, end, window, last_frame, last_swap;
-    unsigned total, gx, vi, count, gaps[256], swaps, worst_swap;
+    uint64_t start, end, window, last_frame;
+    unsigned gx, vi, count, gaps[256], swaps, worst_swap;
     unsigned draw, slow, frames, events, read_pending, captured;
     struct { unsigned first,last,buttons; } event[32];
     int active, scripted;
@@ -32,7 +33,7 @@ static void benchmark_start(int enabled)
     if (unlink(DATA_DIR "/benchmark.once") || duration<5 || duration>300) return;
     f=fopen(DATA_DIR "/perf.csv","w");
     if (!f) return;
-    fprintf(f,"elapsed_us,window_us,gx,vi,output,last_frame,p50_us,p95_us,p99_us,max_us,over25,max_draw_us,max_swap_us,capture\n");
+    fprintf(f,"elapsed_us,window_us,gx,vi,output,last_frame,p50_us,p95_us,p99_us,max_us,over25,max_draw_us,max_swap_us,capture,major,minor,match_frame\n");
     fclose(f);
     bench.window=bench.start=time_us();
     bench.end=bench.start+duration*1000000ULL;
@@ -86,10 +87,12 @@ static void benchmark_frame(uint64_t before,uint64_t rendered,uint64_t swapped)
     qsort(bench.gaps,bench.count,sizeof(unsigned),benchmark_compare);
     FILE *f=fopen(DATA_DIR "/perf.csv","a");
     if (f) {
-        fprintf(f,"%llu,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        uint64_t state=melee_scene();
+        fprintf(f,"%llu,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x,%02x,%u\n",
                 (unsigned long long)(swapped-bench.start),(unsigned long long)(swapped-bench.window),
                 n-bench.gx,vi-bench.vi,bench.swaps,n,benchmark_quantile(50),benchmark_quantile(95),
-                benchmark_quantile(99),benchmark_quantile(100),bench.slow,bench.draw,bench.worst_swap,bench.captured);
+                benchmark_quantile(99),benchmark_quantile(100),bench.slow,bench.draw,bench.worst_swap,bench.captured,
+                (unsigned)(state>>40),(unsigned)(state>>32)&255,(unsigned)state);
         fclose(f);
     }
     bench.window=swapped;
