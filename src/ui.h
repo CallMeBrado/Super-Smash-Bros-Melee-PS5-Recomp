@@ -27,7 +27,7 @@ typedef struct {
 } UiStats;
 
 typedef struct { int x,y,w,h; } UiRect;
-typedef struct { UiRect rects[3]; int count; } UiPanels;
+typedef struct { UiRect rects[3]; int count,cutout; } UiPanels;
 
 #ifdef __cplusplus
 extern "C" {

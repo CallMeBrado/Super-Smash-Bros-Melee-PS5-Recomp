@@ -493,25 +493,7 @@ static const uint32_t white = 0xffffffff, band = 0xff263480, ink = 0xff343640,
                       action = 0xff3070e8, highlight = 0xff00a8ff,
                       value_bg = 0xffe4e7ee, key = 0xff3c3e48;
 
-static void button(Canvas c, int x, int y, int shape)
-{
-    for (int j = -16; j <= 16; ++j) {
-        for (int i = -16; i <= 16; ++i) {
-            int d = i * i + j * j;
-            if (d <= 256) blend(c, x + i, y + j, key, d < 226 ? 255 : 140);
-            if (!shape && d >= 49 && d <= 90) blend(c, x + i, y + j, white, 255);
-        }
-    }
-    if (shape==2) {
-        fill(c,x-8,y-8,17,17,white);
-        fill(c,x-6,y-6,13,13,key);
-    } else if (shape) {
-        for (int i = -7; i <= 7; ++i) {
-            fill(c, x + i - 1, y + i, 3, 1, white);
-            fill(c, x + i - 1, y - i, 3, 1, white);
-        }
-    }
-}
+#include "ui/pad.inc"
 
 static const char *value_text(const Ui *ui, int row, char *s, size_t len)
 {
@@ -607,8 +589,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
 
     for (int i = 0; i < 2; ++i) {
         int kx = X + i * (ROW_W - 54);
-        rounded(c, kx, TOP + 120, 54, 34, 7, key);
-        center(c, kx + 27, TOP + 144, 20, white, i ? "R1" : "L1");
+        ps_shoulder(c,kx+27,TOP+137,i?"R1":"L1");
     }
     for (int i=0;i<COUNT(tabs);++i) {
         int tx=X+65+i*154;
@@ -630,7 +611,12 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         int vx = X + ROW_W - 266;
         rounded(c, vx, y + inset, 252, row_h - 2 * inset, 8, value_bg);
         char value[24];
-        center(c, vx + 126, mid + 8, 23, fg, value_text(ui, row, value, sizeof value));
+        int assigned=row==ASSIGN ? ui->tune.keys[ui->binding]:0;
+        if (!ui->listen && assigned>=3 && assigned<=15) {
+            int r=ps_min(18,row_h/2-inset);
+            if (assigned>=8 && assigned<=11) ps_shoulder(c,vx+126,mid,physical[assigned]);
+            else ps_icon(c,vx+126,mid,r,assigned);
+        } else center(c, vx + 126, mid + 8, 23, fg, value_text(ui, row, value, sizeof value));
         if (ui->row == i && !disabled && row != UPLOAD && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
             (row!=ANISOTROPY || ui->max_anisotropy>1)) {
             center(c, vx + 20, mid + 8, 23, ink, "<");
@@ -646,7 +632,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         center(c, WIDTH / 2, TOP + 481, 21, band, status);
         const char *help = selected==ANTI_ALIASING ? "Smooths jagged edges. Changes apply immediately."
                          : selected==SHARPNESS ? "Makes fine details stand out. Changes apply immediately."
-                         : selected==TEXTURES && !ui->pack_installed ? "Press Cross to upload a Dolphin texture ZIP from your browser."
+                         : selected==TEXTURES && !ui->pack_installed ? "Select to upload a Dolphin texture ZIP from your browser."
                          : selected==TEXTURES ? "Restart to apply. To replace the pack, open the System tab."
                          : selected==INTERPOLATION && ui->interpolation && refresh ? "Restart with a 120 Hz display to enable extra frames in fights."
                          : selected==INTERPOLATION ? "Adds frames between game updates in fights. On sets the cap to 120."
@@ -664,8 +650,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         center(c,WIDTH/2,TOP+487,20,ink,help);
     } else if (ui->tab==CONTROLS) {
         const char *help=ui->listen ? "Press a button to assign it. Touchpad cancels. Used buttons swap automatically." :
-            selected==ASSIGN ? "Press Cross to rebind the selected button. Menu controls stay the same." :
-            selected==RESTORE ? "Cross restores all buttons, stick settings and trigger sensitivity." :
+            selected==ASSIGN ? "Select to rebind the highlighted button. Menu controls stay the same." :
+            selected==RESTORE ? "Restore all buttons, stick settings and trigger sensitivity." :
             selected==TRIGGER ? "Lower values activate a trigger earlier." :
             selected==ACTION ? "Choose the GameCube button, then move down to assign a DualSense button." :
             "Controller changes apply to all local players.";
@@ -678,7 +664,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         center(c,WIDTH/2,TOP+459,20,ink,help);
         center(c,WIDTH/2,TOP+492,18,band,"Controller adjustments apply to all players on this console.");
     } else {
-        const char *help=selected==UPLOAD ? "Press Cross to upload a texture ZIP. Restart to apply."
+        const char *help=selected==UPLOAD ? "Select to upload a texture ZIP. Restart to apply."
             : selected==COUNTER ? "Counts game and interpolated frames. Repeated frames are excluded."
             : selected==DEBUG_INFO ? "Displays frame rates, render size, audio level and connected controllers."
             : selected==LOGS ? "Sends performance data to the maintainer. Off also stops screenshot sharing."
@@ -694,14 +680,20 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         rounded(c, WIDTH / 2 - 113, TOP + 525, 226, 70, 15, highlight);
     rounded(c, WIDTH / 2 - 108, TOP + 530, 216, 60, 10, action);
     center(c, WIDTH / 2, TOP + 569, 25, white, "Close");
-    button(c, X + 16, TOP + 638, 1);
-    label(c, X + 41, TOP + 645, 20, ink, "Change");
-    button(c, X + 166, TOP + 638, 0);
-    label(c, X + 191, TOP + 645, 20, ink, "Close");
+    int base=TOP+638;
+    ps_icon(c,X+16,base,17,PS_X);
+    label(c,X+41,base+7,20,ink,"Change");
+    ps_icon(c,X+166,base,17,PS_CIRCLE);
+    label(c,X+191,base+7,20,ink,"Close");
     if (ui->tab!=GRAPHICS && ui->tab!=SYSTEM) {
-        button(c,X+303,TOP+638,2);
-        label(c,X+328,TOP+645,20,ink,"Reset value      D-pad  Adjust      L1/R1  Tabs");
-    } else label(c, X + 284, TOP + 645, 20, ink, "Left/Right  Change    Up/Down  Select    L1/R1  Tabs");
+        ps_icon(c,X+303,base,17,PS_SQUARE);
+        label(c,X+328,base+7,20,ink,"Reset value");
+    }
+    ps_icon(c,X+505,base,18,PS_DPAD);
+    label(c,X+535,base+7,20,ink,"Adjust");
+    ps_shoulder(c,X+708,base,"L1");
+    ps_shoulder(c,X+765,base,"R1");
+    label(c,X+802,base+7,20,ink,"Tabs");
     return (UiRect){LEFT, TOP, W, H};
 }
 
@@ -726,7 +718,11 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
         ArenaView arena;
         arena_snapshot(&arena);
         UiRect box=arena_draw(c,&arena);
+        panels.cutout=box.w && box.w<WIDTH;
         if (box.w) panels.rects[panels.count++]=box;
+        // Full-screen online pages pause the guest. Its last FPS reading
+        // is stale until live gameplay resumes.
+        if (box.w==WIDTH) return panels;
     }
 #endif
     if (ui->show_fps && stats->gx_fps+stats->generated_fps>0.f) {

@@ -47,8 +47,9 @@ static const char fragment[] =
     "float delta(vec3 a,vec3 b){return abs(dot(a-b,vec3(1,2,1)));}"
     "void main(){"
     "vec2 p=vec2(uv.x,mode==0?uv.y:1.-uv.y);"
-    "if(mode!=1) p.y=1.-(1.-p.y)*filters.z;"
-    "vec3 c=texture(img,p).rgb;"
+    "if(mode==0 || mode==2) p.y=1.-(1.-p.y)*filters.z;"
+    "vec4 sampleColor=texture(img,p);vec3 c=sampleColor.rgb;"
+    "if(mode==3){if(sampleColor.a<0.5)discard;color=vec4(c.bgr,1);return;}"
     "if(mode==1){color=vec4(c.bgr,1);return;}"
     "if(filters.x+filters.y>0.){"
     "vec2 d=1./vec2(textureSize(img,0));"
@@ -328,12 +329,12 @@ void gl_display_game_region(unsigned tex,int wide,int aa,int sharp,float visible
     draw_scene(g.width,g.height,0);
 }
 
-void gl_display_overlay(const uint32_t *pixels,int x,int y,int w,int h)
+static void overlay(const uint32_t *pixels,int x,int y,int w,int h,int mode)
 {
     if (!g.ready || !g.game || !pixels || x<0 || y<0 || w<=0 || h<=0 ||
         w>UI_W-x || h>UI_H-y) return;
     glBindFramebuffer(GL_FRAMEBUFFER,0);
-    begin(g.ui,1);
+    begin(g.ui,mode);
     // Updating the texture after sampling it can serialize the driver.
     // Counters are redrawn every refresh, but usually change only twice
     // per second. Keep a CPU mirror so overlapping panels also stay valid.
@@ -357,6 +358,16 @@ void gl_display_overlay(const uint32_t *pixels,int x,int y,int w,int h)
     glDrawArrays(GL_TRIANGLES,0,3);
     glDisable(GL_SCISSOR_TEST);
     glBindSampler(0,0);
+}
+
+void gl_display_overlay(const uint32_t *pixels,int x,int y,int w,int h)
+{
+    overlay(pixels,x,y,w,h,1);
+}
+
+void gl_display_badge(const uint32_t *pixels,int x,int y,int w,int h)
+{
+    overlay(pixels,x,y,w,h,3);
 }
 
 int gl_display_swap(const uint32_t *pixels)

@@ -11,8 +11,10 @@ clang++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror -I.local/gcn-recomp/runtim
     games/melee/src/interpolate.cpp tests/120hz/matcher_test.cpp -o build/check/120hz
 build/check/120hz
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Isrc -Iplatform -Ibuild/melee/gen \
-    -DMELEE_ONLINE tests/arena_client_test.c src/arena_client.c src/ui.c -o build/check/arena-client
+    -DMELEE_ONLINE tests/arena_client_test.c src/arena_client.c src/arena_art.c src/ui.c -o build/check/arena-client
 build/check/arena-client
+clang -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc src/arena_art.c tests/arena_art_test.c -o build/check/arena-art
+build/check/arena-art ./*.iso
 python3 -B build.py bench --seconds 6
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc -Iplatform -Ibuild/melee/gen \
     -DGCF_GUEST -DMELEE_WIDESCREEN -DMELEE_INTERPOLATION tests/shell_test.c src/app.c src/ui.c src/reports.c \

@@ -21,6 +21,64 @@ static int arena_mode,arena_phase,arena_page=-1;
 static uint64_t arena_next;
 int melee_test_online(void) { return arena_mode; }
 
+/* Opt in with arena-ui.once alongside the two benchmark markers. Only
+ * scripted private rooms use this path. Save the opaque menu canvas, never
+ * GPU readback or system UI. Each local BGRA file covers FRAME_W x FRAME_H. */
+enum MenuShot { SHOT_NONE, SHOT_HOME, SHOT_PICK, SHOT_LOBBY, SHOT_FULL, SHOT_RESULT };
+static struct {
+    int enabled;
+    unsigned saved;
+    enum MenuShot page,pending;
+    uint64_t settle;
+} menu_capture;
+
+static enum MenuShot benchmark_menu_page(const ArenaView *v)
+{
+    if (!v->connected || strcmp(v->name,"ConsoleTest")) return SHOT_NONE;
+    if (v->screen==ARENA_HOME) return SHOT_HOME;
+    if (v->screen==ARENA_PICK) return SHOT_PICK;
+    if (v->action!=1 || strlen(v->code)!=6) return SHOT_NONE;
+    if (v->screen==ARENA_LOBBY) return v->count==v->mode ? SHOT_FULL : SHOT_LOBBY;
+    if (v->screen==ARENA_RESULT) return SHOT_RESULT;
+    return SHOT_NONE;
+}
+
+static int benchmark_menu_wait(const ArenaView *v,uint64_t now)
+{
+    enum MenuShot page=benchmark_menu_page(v);
+    if (menu_capture.page!=page) {
+        menu_capture.page=page;
+        menu_capture.settle=now+400000;
+    }
+    if (page && !(menu_capture.saved & (1u<<page))) {
+        if (now>=menu_capture.settle) menu_capture.pending=page;
+        return 1;
+    }
+    /* Hold the host's vote until every seat is visible. */
+    return page==SHOT_LOBBY;
+}
+
+static void benchmark_menu_save(const uint32_t *pixels)
+{
+    static const char *const names[]={"","home","pick","lobby","full","result"};
+    enum MenuShot page=menu_capture.pending;
+    if (!page) return;
+    menu_capture.pending=SHOT_NONE;
+    ArenaView v;
+    arena_snapshot(&v);
+    if (benchmark_menu_page(&v)!=page) return;
+    menu_capture.saved|=1u<<page;
+    bench.captured=1;
+    char dest[sizeof DATA_DIR + 32];
+    snprintf(dest,sizeof dest,DATA_DIR "/arena-ui-%s.bgra",names[page]);
+    const char *tmp=DATA_DIR "/arena-ui.tmp";
+    FILE *out=fopen(tmp,"wb");
+    if (!out) return;
+    size_t count=FRAME_W*FRAME_H;
+    int ok=fwrite(pixels,sizeof *pixels,count,out)==count;
+    if (fclose(out) || !ok || rename(tmp,dest)) unlink(tmp);
+}
+
 static void benchmark_start(int enabled)
 {
     if (!enabled) return;
@@ -71,6 +129,7 @@ static void benchmark_start(int enabled)
         fclose(f);
         if (!unlink(DATA_DIR "/arena.once") && ok==1 && (size==2 || size==4)) {
             arena_mode=size;
+            menu_capture.enabled=!unlink(DATA_DIR "/arena-ui.once");
             bench.scripted=1;
             unlink(DATA_DIR "/arena-test.log");
         }
@@ -97,6 +156,7 @@ static int benchmark_pad(AppPad *pad,uint64_t now)
             }
             arena_page=v.screen;
         }
+        if (menu_capture.enabled && benchmark_menu_wait(&v,now)) return 1;
         if (v.screen==ARENA_PLAY) {
             pad->lx=255;
             return 1;
@@ -110,7 +170,7 @@ static int benchmark_pad(AppPad *pad,uint64_t now)
             else if (arena_phase==3 && v.screen==ARENA_LOBBY) {
                 int stage=0;
                 for (int j=0;j<4;j++) if (v.stages[j]==31 || v.stages[j]==32) stage=j;
-                if (v.cursor!=stage) pad->buttons=32;
+                if (v.cursor!=stage) pad->buttons=((v.cursor^stage)&2) ? 64 : 32;
                 else {pad->buttons=0x4000;arena_phase=4;}
             }
             arena_next=now+250000;

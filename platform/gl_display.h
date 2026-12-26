@@ -15,6 +15,8 @@ int gl_display_refresh(void);
 void gl_display_picture(Picture picture);
 void gl_display_game(unsigned texture, int widescreen, int aa, int sharpness);
 void gl_display_game_region(unsigned texture, int widescreen, int aa, int sharpness, float visible_height);
+/* Badge corners use zero alpha to preserve the original game underneath. */
+void gl_display_badge(const uint32_t *pixels, int x, int y, int w, int h);
 void gl_display_overlay(const uint32_t *pixels, int x, int y, int w, int h);
 int gl_display_swap(const uint32_t *pixels);
 void gl_display_shutdown(void);

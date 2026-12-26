@@ -14,12 +14,17 @@ Choose 1v1 or 2v2 with the D-pad or left stick.
 | Circle | Back out of selection or leave the room |
 
 Use the D-pad to change a digit and Cross to enter it. Square deletes a digit.
-Pick a fighter with the D-pad and confirm with Cross. The last fighter is
-remembered for each console profile. Each console supplies one fighter.
+Pick a fighter with the D-pad or left stick and confirm with Cross. Hold a
+direction to scroll. On Zelda's portrait, press Square to switch between
+Zelda and Sheik. They share a portrait. Check the nameplate and stock icons
+to see the selected form. The last fighter is remembered for each console
+profile. Each console supplies one fighter.
 In doubles, P1 and P3 play red and P2 and P4 play blue. Square changes teams
 while the other team has space.
 
-Vote with the D-pad and Cross. The server draws four choices from Battlefield,
+Use the D-pad to highlight a stage and Cross to cast or change a vote.
+A stock icon shows each vote. A gold label marks your own vote even after
+you move the cursor. The server draws four choices from Battlefield,
 Final Destination, Fountain of Dreams, Pokémon Stadium, Dream Land and
 Yoshi's Story. Once the room fills, voting ends after 12 seconds or as soon as
 everyone votes. The highest vote count wins. Ties are random.
@@ -35,6 +40,19 @@ already being checked, a missing result cancels the match.
 Results stay up for eight seconds. Private rooms keep their code, players
 and fighter choices for another vote. Public matches return to Online Play.
 Circle exits the results screen early.
+
+## Menu artwork and controls
+
+The online screens use PlayStation input symbols. The port reads fighter
+portraits, character tiles, stock icons and stage thumbnails directly
+from the installed GALE01 revision 2 disc. No separate art pack is needed.
+Without the artwork the menu falls back to text. The disc's original
+low-resolution thumbnails are enlarged to fit the menu.
+
+Opening an online page pauses the underlying game and hides its FPS and
+debug overlays. They resume during fights. The player and team indicator
+disappears after the opening seconds. Hold Options to bring up the exit
+progress bar and release it early to stay in the match.
 
 ## Records and identity
 
@@ -70,7 +88,7 @@ gameplay checks or conflicting results. It does not simulate the game or
 independently validate a whole match. Treat the records as casual play.
 
 One PS5 and three independent host copies of GALE01 revision 2 completed
-two scripted doubles matches through the public endpoint. The PS5 also
+scripted doubles matches through the public endpoint. The PS5 also
 completed singles and a private rematch, and its test profile persisted
 through a relay restart. Two host clients verified KO credit. Four physical
 consoles, unrestricted human play, distant networks, and every fighter and

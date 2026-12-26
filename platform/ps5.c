@@ -357,6 +357,7 @@ int main(void)
 #ifdef GCF_OPENGL
         if (gl_display_active()) {
 #ifdef MELEE_BENCH
+            benchmark_menu_save(pixels);
             benchmark_readback();
             uint64_t rendered=time_us();
 #endif

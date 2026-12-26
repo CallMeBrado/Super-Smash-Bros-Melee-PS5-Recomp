@@ -4,6 +4,7 @@
 #include "guest.h"
 #ifdef MELEE_ONLINE
 #include "arena/arena.h"
+#include "arena/art.h"
 #endif
 #include "reports.h"
 #include "setup.h"
@@ -131,6 +132,7 @@ static void boot(void)
     app.booted=true;
 #ifdef MELEE_ONLINE
     arena_init(app.data,app.user);
+    arena_art_init(app.image);
 #endif
     app.stats.audio_active=result>0;
     apply_options();
@@ -276,7 +278,8 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4])
 #ifdef GCF_OPENGL
             for (int i=0;i<panels.count;i++) {
                 UiRect r=panels.rects[i];
-                gl_display_overlay(dst,r.x,r.y,r.w,r.h);
+                if (!i && panels.cutout) gl_display_badge(dst,r.x,r.y,r.w,r.h);
+                else gl_display_overlay(dst,r.x,r.y,r.w,r.h);
             }
 #else
             (void)panels;

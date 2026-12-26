@@ -167,7 +167,7 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
         cmd = [*cc, *flags, *lang]
         changed = max(guest_stamp if p.parent == gen else stamp, p.stat().st_mtime_ns)
         if ps5 and slug=='melee' and p in (Path('platform/ps5.c'), Path('guest/bridge.cpp'), adapter/'arena.cpp',
-                                           Path('src/arena_client.c'),Path('src/https_post.c'),Path('src/app.c'),Path('src/ui.c')):
+                                           Path('src/arena_client.c'),Path('src/arena_art.c'),Path('src/https_post.c'),Path('src/app.c'),Path('src/ui.c')):
             cmd += ['-DMELEE_ONLINE']
         if ps5 and p in (Path('src/https_post.c'), Path('src/reports.c')):
             cmd += ['-DGCF_HTTPS', '-I'+str(roots), *secure_transport.flags()]

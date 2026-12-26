@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Exercise the real menu, input queue and worker without contacting a relay.
 #include "arena/arena.h"
+#include "arena/roster.h"
 #include "arena/net.h"
 #include "ui.h"
 #include <assert.h>
@@ -24,10 +25,10 @@ bool arena_write(void *ws,const char *msg) {
         if (sessions++) assert(!memcmp(last_key,msg+8,64));
         memcpy(last_key,msg+8,64);
         strcpy(pending,"ME 4 190 6 2 7 3 3 5 0 0");
-    } else if (!strcmp(msg,"PLAY 4 3 000000")) {
+    } else if (!strcmp(msg,"PLAY 4 11 000000")) {
         strcpy(pending,"ROOM 4 000000 2 12 2 31 8 32 4 0 41 0 1 0 0 0 1 42 1 3 5 3 2"
-                       " 2 436c69656e74 3 2 6 2 -1 3 44 5 2 2 3 0");
-    } else if (!strcmp(msg,"VOTE 2")) strcpy(pending,"BEGIN 4 2 777 8 0 1 3 5");
+                       " 2 436c69656e74 11 2 6 2 -1 3 44 5 2 2 3 0");
+    } else if (!strcmp(msg,"VOTE 2")) strcpy(pending,"BEGIN 4 2 777 8 0 1 11 5");
     else if (!strcmp(msg,"READY")) strcpy(pending,"GO");
     else if (!strncmp(msg,"I ",2)) {
         unsigned f;
@@ -36,7 +37,7 @@ bool arena_write(void *ws,const char *msg) {
         snprintf(pending,sizeof pending,"F %u 00000000000000000000000000000000%s0000000000000000",f,pad);
     } else if (!strcmp(msg,"END 120 0 0 3 0 3 3 0 3 0"))
         strcpy(pending,"RESULT 0 complete 226 7 2 10 3 3 6 0 0");
-    else if (!strcmp(msg,"PLAY 2 3 HOST")) strcpy(pending,"BEGIN 2 0 123 32 0 1");
+    else if (!strcmp(msg,"PLAY 2 11 HOST")) strcpy(pending,"BEGIN 2 0 123 32 0 1");
     else if (!strcmp(msg,"PING")) strcpy(pending,"PONG 4");
     else assert(0 && "unexpected command");
     return true;
@@ -67,7 +68,9 @@ static ArenaView show(int expected) {
     Ui ui={.show_fps=1,.show_debug=1};
     UiStats st={.gx_fps=60,.generated_fps=60};
     UiPanels p=ui_draw(&ui,pixels,1920,&st);
-    assert(p.count==3);
+    if (expected==ARENA_PLAY) assert(p.count==3 && p.cutout);
+    else assert(p.count==1 && !p.cutout && p.rects[0].w==1920 && p.rects[0].h==1080);
+    assert(ui_draw(&ui,pixels,1920,&st).count==p.count);
     for (int i=0;i<p.count;i++) {
         UiRect r=p.rects[i];
         assert(r.x>=0 && r.y>=0 && r.w>0 && r.h>0 && r.x+r.w<=1920 && r.y+r.h<=1080);
@@ -77,7 +80,13 @@ static ArenaView show(int expected) {
 
 int main(void) {
     enum {TRI=4096,CIRCLE=8192,X=16384,SQUARE=32768,RIGHT=32,DOWN=64,UP=16};
-    alarm(12);
+    alarm(20);
+    for (int i=0;i<25;i++) {
+        int fighter=portrait_ids[i];
+        assert(portrait_index(fighter)==i);
+        assert(portrait_step(portrait_step(fighter,1,0),-1,0)==fighter);
+        assert(portrait_step(portrait_step(fighter,0,1),0,-1)==fighter);
+    }
     char dir[]="build/check/profile-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     assert(!mkdir("profiles",0700) && !mkdir("profiles/00000001",0700));
@@ -89,15 +98,23 @@ int main(void) {
     assert(show(ARENA_HOME).online==4);
     tap(UP);tap(X);
     assert(show(ARENA_STATS).stats.xp==190);
-    tap(CIRCLE);tap(DOWN);tap(TRI);
+    tap(CIRCLE);tap(UP);tap(TRI);
     show(ARENA_CODE);
     tap(UP);tap(X);tap(SQUARE);
     for (int i=0;i<6;i++) tap(X);
     assert(show(ARENA_PICK).mode==4);
+    for (int i=0;i<5;i++) tap(RIGHT);
+    assert(show(ARENA_PICK).pick==ZELDA_ID);
+    tap(SQUARE);
+    assert(show(ARENA_PICK).pick==SHEIK_ID);
+    for (int i=0;i<4;i++) tap(RIGHT);
+    assert(show(ARENA_PICK).pick==2);
     tap(RIGHT);tap(X);
     ArenaView v=show(ARENA_LOBBY);
-    assert(v.seat==2 && v.count==4 && v.seats[2].fighter==3 && !strcmp(v.seats[2].name,"Client"));
-    tap(DOWN);tap(X);
+    assert(v.seat==2 && v.count==4 && v.seats[2].fighter==11 && !strcmp(v.seats[2].name,"Client"));
+    tap(RIGHT);tap(DOWN);
+    assert(show(ARENA_LOBBY).cursor==3);
+    tap(RIGHT);tap(X);
     show(ARENA_LOAD);
     assert(arena_wait_at_menu(true,&plan) && plan.seat==2 && plan.stage==8 && plan.seed==777);
     assert(arena_ready());
@@ -119,7 +136,7 @@ int main(void) {
     arena_init(".",1);
     assert(!arena_wait_at_menu(true,&plan));
     tap(TRI);
-    assert(show(ARENA_HOME).pick==3);
+    assert(show(ARENA_HOME).pick==11);
     tap(SQUARE);tap(X);
     show(ARENA_ERROR); // Unsolicited match without a lobby must fail closed.
     assert(!arena_wait_at_menu(true,&plan));

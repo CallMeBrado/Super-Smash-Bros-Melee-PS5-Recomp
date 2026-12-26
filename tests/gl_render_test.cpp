@@ -343,6 +343,12 @@ int main(int argc,char **argv) {
     std::vector<uint32_t> ui(1920*1080,0xff00ff00);
     gl_display_overlay(ui.data(),0,0,120,120);
     assert(read(11,h-11)==0xff00);
+    std::fill(ui.begin(),ui.end(),0x00ffffff);
+    gl_display_badge(ui.data(),0,0,120,120);
+    assert(read(11,h-11)==0xff00);
+    std::fill(ui.begin(),ui.end(),0xff0000ff);
+    gl_display_badge(ui.data(),0,0,120,120);
+    assert(read(11,h-11)==0xff0000);
     assert(read(11,h/2)==0);
     assert(gl_display_swap(ui.data())==0);
 

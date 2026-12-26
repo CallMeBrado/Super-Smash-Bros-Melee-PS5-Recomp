@@ -2,6 +2,7 @@
 #ifdef MELEE_ONLINE
 #include "arena/arena.h"
 #include "arena/net.h"
+#include "arena/roster.h"
 #include "random_bytes.h"
 #include <errno.h>
 #include <pthread.h>
@@ -25,7 +26,7 @@ static struct {
     unsigned read,write,next;
     char queue[RING][160],profile[592],preference[592];
     bool closing,stopped,started,launched,go,done,pending;
-    uint64_t hold,deadline,link_deadline;
+    uint64_t hold,deadline,link_deadline,repeat;
     int32_t user;
     unsigned previous;
     pthread_t thread;
@@ -326,6 +327,9 @@ bool arena_input(AppPad pad,uint64_t now) {
         if (pad.ly>200) raw|=DOWN;
     }
     unsigned press=raw&~a.previous;
+    const unsigned directions=UP|DOWN|LEFT|RIGHT;
+    if ((press&directions) || !(raw&directions)) a.repeat=now+320000;
+    else if (now>=a.repeat) {press|=raw&directions;a.repeat=now+115000;}
     a.previous=raw;
     pthread_mutex_lock(&mutex);
     if (a.stopped && a.started) {
@@ -340,11 +344,14 @@ bool arena_input(AppPad pad,uint64_t now) {
     } else if (page==ARENA_PLAY) {
         if (raw&OPTIONS) {
             if (!a.hold) a.hold=now;
-            v->leaving=1;
+            v->leaving=1+(int)((now-a.hold)/15000);
             if (now-a.hold>1500000) {close_menu();consume=true;}
         } else { a.hold=0;v->leaving=0; }
     } else if (press&CIRCLE) {
-        if (page==ARENA_PICK || page==ARENA_CODE || page==ARENA_STATS) screen(ARENA_HOME,"");
+        if (page==ARENA_PICK || page==ARENA_CODE || page==ARENA_STATS) {
+            screen(ARENA_HOME,"");
+            v->cursor=page==ARENA_STATS ? 2 : (v->mode==4);
+        }
         else close_menu();
     } else if (page==ARENA_HOME && v->connected) {
         if (press&(UP|LEFT)) v->cursor=(v->cursor+2)%3;
@@ -368,12 +375,16 @@ bool arena_input(AppPad pad,uint64_t now) {
             if (n==5) screen(ARENA_PICK,"");
         }
     } else if (page==ARENA_PICK) {
-        int step=press&LEFT ? -1 : press&RIGHT ? 1 : press&UP ? -5 : press&DOWN ? 5 : 0;
-        v->pick=(v->pick+step+ARENA_ROSTER)%ARENA_ROSTER;
+        int dx=!!(press&RIGHT)-!!(press&LEFT);
+        int dy=!!(press&DOWN)-!!(press&UP);
+        if (dx || dy) v->pick=portrait_step(v->pick,dx,dx?0:dy);
+        if (press&SQUARE) {
+            if (v->pick==ZELDA_ID) v->pick=SHEIK_ID;
+            else if (v->pick==SHEIK_ID) v->pick=ZELDA_ID;
+        }
         if (press&X) play();
     } else if (page==ARENA_LOBBY) {
-        if (press&LEFT) v->cursor=(v->cursor+3)%4;
-        if (press&RIGHT) v->cursor=(v->cursor+1)%4;
+        if (press&(LEFT|RIGHT)) v->cursor^=1;
         if (press&(UP|DOWN)) v->cursor^=2;
         if (press&X) queue("VOTE %d",v->cursor);
         if (v->mode==4 && (press&SQUARE)) queue("TEAM %d",1-v->seat%2);

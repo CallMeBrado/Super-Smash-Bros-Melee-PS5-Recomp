@@ -9,7 +9,8 @@ disc only. The ISO and translated game code stay local.
 Press **Triangle** when the Online Play prompt appears on the title or main
 menu. Highlight **1v1** or **2v2**. Press **Cross** for a public match,
 **Square** to host or **Triangle** to enter a six-digit private room code.
-Choose your fighter and vote for a stage. Doubles requires four consoles
+Choose a portrait and vote for a stage. Press **Square** on Zelda to switch
+to Sheik. Doubles requires four consoles
 with one player on each. Choose **My Stats** to see your record.
 
 Online Play connects to `melee.callmebrado.xyz` and shows your local
