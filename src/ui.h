@@ -23,11 +23,11 @@ typedef struct {
 typedef struct {
     float fps, sim_hz, gx_fps, generated_fps;
     unsigned pad_mask, display_hz, audio_peak;
-    int active_height, audio_active;
+    int active_height, audio_active, wide_frame;
 } UiStats;
 
 typedef struct { int x,y,w,h; } UiRect;
-typedef struct { UiRect rects[3]; int count,cutout; } UiPanels;
+typedef struct { UiRect rects[4]; int count,cutout; } UiPanels;
 
 #ifdef __cplusplus
 extern "C" {

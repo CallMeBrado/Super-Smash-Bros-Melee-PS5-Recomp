@@ -75,6 +75,33 @@ class TestArena(unittest.TestCase):
         self.server=Relay(self.path)
         self.assertEqual(self.server.book.stats(self.server.book.profile(self.keys[1]))[1],1)
 
+    def test_return_and_rematch(self):
+        for n in (2,4):
+            for private in (True,False):
+                with self.subTest(size=n,private=private):
+                    self.users.clear()
+                    room=self.room(n,private)
+                    initial=room.match
+                    seats=list(room.seats)
+                    self.play(190)
+                    payload='END 190 1 '+'3 0 '*(n//2)+'0 3 '*(n//2)
+                    for p in seats: self.server.handle(p,payload)
+                    room.update(room.deadline-.01)
+                    self.assertEqual(room.state,'result')
+                    room.update(room.deadline+.01)
+                    self.assertEqual(room.state,'lobby')
+                    self.assertEqual(room.seats,seats)
+                    self.assertTrue(all(p.room is room and p.vote==-1 for p in seats))
+                    for p in seats: self.server.handle(p,'VOTE 2')
+                    self.assertEqual(room.state,'loading')
+                    self.assertNotEqual(room.match,initial)
+                    self.assertEqual(room.stage,room.stages[2])
+                    for p in seats: self.server.handle(p,'READY')
+                    self.play(190)
+                    for p in seats: self.server.handle(p,payload)
+                    for i,p in enumerate(seats):
+                        self.assertEqual(self.server.book.stats(p.uid)[1:3],(2*(i%2),2*(1-i%2)))
+
     def test_desync(self):
         r=self.room(2)
         self.server.handle(self.users[0],'I 0 0000000000000000 00000000')

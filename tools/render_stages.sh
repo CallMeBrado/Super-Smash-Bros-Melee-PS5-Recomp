@@ -17,7 +17,7 @@ iso=$1
 card=$2
 [[ -f "$iso" && -f "$card" && -r "$host/guest.a" ]] || exit 2
 wrap=()
-for id in 800198E0 8001CDB4 801A55EC 8016E934 801B15C8 8034056C 80322840 8039069C 800872BC 80080E18; do
+for id in 800198E0 8001CDB4 801A55EC 8016E934 801B15C8 801B16C8 8015D00C 8034056C 80322840 8039069C 800872BC 80080E18; do
     wrap+=("-Wl,--wrap=fn_$id")
 done
 clang++ -std=c++20 -fuse-ld=lld -pthread -O2 -fno-exceptions -fno-rtti \

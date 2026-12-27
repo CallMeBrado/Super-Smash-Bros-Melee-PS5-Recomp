@@ -28,6 +28,7 @@ static struct {
     bool closing,stopped,started,launched,go,done,pending;
     uint64_t hold,deadline,link_deadline,repeat;
     int32_t user;
+    int expected;
     unsigned previous;
     pthread_t thread;
 } a;
@@ -43,6 +44,7 @@ static uint64_t micros(void) {
 }
 
 static void screen(int page,const char *note) {
+    if (page!=ARENA_RESULT) a.ui.native=0;
     a.ui.screen=page;
     a.ui.cursor=0;
     a.ui.leaving=0;
@@ -53,8 +55,9 @@ static void screen(int page,const char *note) {
 }
 static void failed(const char *reason) {
     a.done=true;
+    a.ui.native=0;
     a.closing=true;
-    if (a.ui.screen!=ARENA_CLOSED && a.ui.screen!=ARENA_RESULT)
+    if (a.ui.screen!=ARENA_CLOSED)
         screen(ARENA_ERROR,reason);
     pthread_cond_broadcast(&changed);
 }
@@ -190,9 +193,12 @@ static bool message(char *s) {
         return true;
     }
     if (!strncmp(s,"RESULT ",7)) {
+        unsigned previous=a.ui.stats.xp;
         char why[20]; int at;
         if (!a.go || sscanf(s+7,"%d %19s%n",&a.ui.winner,why,&at)!=2 ||
             a.ui.winner<0 || a.ui.winner>2 || !stats(s+7+at,&a.ui.stats)) return false;
+        a.ui.gained=a.ui.stats.xp>previous ? a.ui.stats.xp-previous : 0;
+        if (strcmp(why,"complete") || a.ui.winner!=a.expected) a.ui.native=0;
         a.done=true;
         for (int i=0;i<a.ui.mode;i++) {
             if (a.ui.winner==i%2) ++a.ui.seats[i].wins;
@@ -347,6 +353,10 @@ bool arena_input(AppPad pad,uint64_t now) {
             v->leaving=1+(int)((now-a.hold)/15000);
             if (now-a.hold>1500000) {close_menu();consume=true;}
         } else { a.hold=0;v->leaving=0; }
+    } else if (v->native) {
+        // Never let residual battle input dismiss the native scene,
+        // disconnect the player or navigate the offline results menus.
+        consume=true;
     } else if (press&CIRCLE) {
         if (page==ARENA_PICK || page==ARENA_CODE || page==ARENA_STATS) {
             screen(ARENA_HOME,"");
@@ -432,6 +442,7 @@ bool arena_wait_at_menu(bool allowed,ArenaPlan *plan) {
 void arena_returned(void) {
     pthread_mutex_lock(&mutex);
     a.launched=false;
+    a.ui.native=0;
     pthread_mutex_unlock(&mutex);
 }
 static bool wait_ready(bool init,unsigned tick) {
@@ -468,8 +479,23 @@ void arena_end(unsigned ticks,unsigned winner,const unsigned falls[4],const unsi
     for (int k=0;k<2;k++) for (unsigned i=0;i<a.plan.size;i++)
         at+=snprintf(text+at,sizeof text-(size_t)at," %u",k?kos[i]:falls[i]);
     pthread_mutex_lock(&mutex);
-    if (!a.done) {screen(ARENA_LOAD,"Confirming the result...");queue("%s",text);}
+    if (!a.done) {
+        screen(ARENA_LOAD,"Confirming the result...");
+        a.expected=(int)winner;
+        a.ui.native=winner<2;
+        queue("%s",text);
+    }
     pthread_mutex_unlock(&mutex);
+}
+// Only a result acknowledged by the relay can enter the victory scene.
+// A new lobby, cancellation or disconnect always ends the presentation.
+bool arena_presentation(int phase) {
+    pthread_mutex_lock(&mutex);
+    if (!phase || a.closing || (phase==2 && a.ui.screen!=ARENA_RESULT)) a.ui.native=0;
+    else if (a.ui.native) a.ui.native=phase;
+    bool playing=a.ui.native!=0;
+    pthread_mutex_unlock(&mutex);
+    return playing;
 }
 void arena_failure(const char *why) {
     pthread_mutex_lock(&mutex);failed(why);pthread_mutex_unlock(&mutex);

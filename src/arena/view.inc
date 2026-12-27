@@ -368,8 +368,44 @@ static void results(Canvas c,const ArenaView *v)
     snprintf(text,sizeof text,"Lv. %u     /     %u XP     /     %u wins     /     %u losses",
         v->stats.xp/100+1,v->stats.xp,v->stats.wins,v->stats.losses);
     headline(c,960,842,42,1500,13,white,gold,text);
-    lettering(c,960,906,29,1400,mist,strcmp(v->code,"-")?"Returning to your room for the next vote...":"Returning to Online Play...");
+    lettering(c,960,906,29,1400,mist,"Returning to your room for the next vote...");
     HINTS({PS_CIRCLE,"Leave"});
+}
+
+// Preserve every pixel of the guest's original 4:3 results viewport.
+// Each side rail is a separate scissor and never covers the winner or table.
+static void victory_records(Canvas c,const ArenaView *v,UiPanels *panels)
+{
+    for (int side=0;side<2;side++) {
+        int x=side ? WIDTH-232 : 8, height=v->mode==4 ? 492:228;
+        int top=(HEIGHT-height)/2;
+        fill(c,x,top,224,height,0xff000000);
+        panels->rects[panels->count++]=(UiRect){x,top,224,height};
+        for (int i=side;i<v->mode;i+=2) {
+            const ArenaSeat *p=&v->seats[i];
+            if (!p->name[0]) continue;
+            char label_text[68];
+            int mid=x+112,y=top+(i/2)*264;
+            bool self=i==v->seat;
+            uint32_t accent=side?0xff73b5ff:0xffff817a;
+            slat(c,x+16,y+5,192,45,12,side?0xff215ab2:0xffbb353a,black_ink);
+            snprintf(label_text,sizeof label_text,"P%d%s",i+1,self?"   YOU":"");
+            headline(c,mid,y+39,31,152,18,white,accent,label_text);
+            int fit=0;
+            while (p->name[fit] && fit<14) ++fit;
+            snprintf(label_text,sizeof label_text,"%.*s%s",fit,p->name,p->name[fit]?"..":"");
+            lettering(c,mid,y+87,30,192,white,label_text);
+            snprintf(label_text,sizeof label_text,"Lv. %d",p->level);
+            lettering(c,mid,y+125,26,184,accent,label_text);
+            if (p->losses) snprintf(label_text,sizeof label_text,"%.2f W/L",(double)p->wins/p->losses);
+            else snprintf(label_text,sizeof label_text,"%dW  0L",p->wins);
+            lettering(c,mid,y+164,23,188,mist,label_text);
+            if (self) {
+                snprintf(label_text,sizeof label_text,"+%u XP",v->gained);
+                headline(c,mid,y+206,30,186,14,white,gold,label_text);
+            }
+        }
+    }
 }
 
 static void intermission(Canvas c,const ArenaView *v)
@@ -452,6 +488,11 @@ static UiRect arena_draw(Canvas c,const ArenaView *v)
     static ArenaView prior;
     static uint32_t *surface;
     static uint64_t show_until;
+    if (v->native) {
+        surface=NULL;
+        show_until=0;
+        return (UiRect){0};
+    }
     if (v->screen==ARENA_PLAY) {
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC,&t);

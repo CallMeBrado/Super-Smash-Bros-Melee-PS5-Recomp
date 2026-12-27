@@ -145,6 +145,19 @@ in the 4K run where original frame delivery fell to 55.40 FPS. This checks
 game speed only. Frame-perfect input timing, motion accuracy and
 competitive parity remain unverified.
 
+## Online VS ending check
+
+The benchmark build accepts two extra one-launch files alongside
+`benchmark.once` with reporting disabled. Put 2 or 4 in `arena.once`
+for a scripted private room using the separate ConsoleTest profile.
+Add `arena-victory.once` containing 1 to drive P1 offstage or W to leave
+P1 neutral for a test against opponents who walk off. The harness saves
+five local game-only frames and a scene, seat and vote trace. Use the
+same room code for the other test clients. Check for scene 02/04 followed
+by page 6, native 0, same 1, full seat count and new votes. The last
+presented scene may remain 02/04 while the lobby pauses guest drawing.
+The release build omits this harness.
+
 ## Local stage previews
 
 Melee can display high-resolution stage renders in offline Stage Select,

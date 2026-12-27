@@ -215,7 +215,7 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
     wraps = [f'--wrap=fn_{addr:08X}' for addr in cfg.get('wrap', [])]
     if ps5:
         if slug=='melee':
-            wraps.extend('--wrap=fn_'+a for a in ('800198E0','8001CDB4','801A55EC','8016E934','801B15C8'))
+            wraps.extend('--wrap=fn_'+a for a in ('800198E0','8001CDB4','801A55EC','8016E934','801B15C8','801B16C8','8015D00C'))
         if benchmark and slug=='melee':
             wraps.extend(['--wrap=fn_8033DB4C','--wrap=fn_80380580'])
         from tools import ps5 as native_link

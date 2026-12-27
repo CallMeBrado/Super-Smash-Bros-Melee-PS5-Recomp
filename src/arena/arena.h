@@ -23,6 +23,8 @@ typedef struct {
     char code[8],notice[80],name[25];
     ArenaStats stats;
     ArenaSeat seats[4];
+    unsigned gained;
+    int native; /* 1 during GAME, 2 during the VS victory scene. */
 } ArenaView;
 typedef struct {
     unsigned size,seat,seed,stage,fighters[4];
@@ -42,6 +44,7 @@ bool arena_ready(void);
 bool arena_exchange(unsigned tick,uint32_t digest,uint64_t pads[4]);
 void arena_end(unsigned ticks,unsigned winner,const unsigned falls[4],const unsigned kos[4]);
 void arena_failure(const char *why);
+bool arena_presentation(int phase);
 void arena_returned(void);
 #ifdef __cplusplus
 }

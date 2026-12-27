@@ -274,7 +274,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4])
 #ifdef __PROSPERO__
         if (ps5_capture_pad(consume || app.block_input)) frame=NULL;
 #endif
-        guest_update(frame,dst,stride,app.ui.anti_aliasing,app.ui.sharpness);
+        app.stats.wide_frame=guest_update(frame,dst,stride,app.ui.anti_aliasing,app.ui.sharpness)!=FRAME_STANDARD;
         sample_stats(pads,now);
         if (app.stage==RUNNING) {
             report_frame(now);

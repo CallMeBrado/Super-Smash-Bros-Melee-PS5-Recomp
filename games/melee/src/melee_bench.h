@@ -79,6 +79,83 @@ static void benchmark_menu_save(const uint32_t *pixels)
     if (fclose(out) || !ok || rename(tmp,dest)) unlink(tmp);
 }
 
+/* arena-victory.once is a separate local opt-in for the private script.
+ * The only source of pixels is the uncomposited GX image. A room code is
+ * compared in memory only. The trace contains neither names nor codes. */
+static const struct { int scene; unsigned ms; const char *path; } victory_frames[]={
+    {2,  300, DATA_DIR "/arena-victory-game.ppm"},
+    {2, 1100, DATA_DIR "/arena-victory-finish.ppm"},
+    {4,  450, DATA_DIR "/arena-victory-pose1.ppm"},
+    {4, 1400, DATA_DIR "/arena-victory-pose2.ppm"},
+    {4, 3100, DATA_DIR "/arena-victory-result.ppm"}
+};
+static struct {
+    int enabled,scene,stay;
+    uint64_t entered;
+    unsigned requested;
+    const char *pending;
+    char room[8],last[192];
+} victory;
+
+static void benchmark_victory_start(void)
+{
+    FILE *f=fopen(DATA_DIR "/arena-victory.once","r");
+    if (!f) return;
+    victory.stay=fgetc(f)=='W'; // reverse test, virtual opponents walk off
+    fclose(f);
+    if (unlink(DATA_DIR "/arena-victory.once")) return;
+    victory.enabled=1;
+    unlink(DATA_DIR "/arena-victory.log");
+    for (unsigned i=0;i<sizeof victory_frames/sizeof victory_frames[0];i++)
+        unlink(victory_frames[i].path);
+}
+
+static void benchmark_victory(const ArenaView *v,uint64_t now)
+{
+    if (v->action!=1 || strcmp(v->name,"ConsoleTest") || strlen(v->code)!=6) return;
+    if (!victory.room[0]) memcpy(victory.room,v->code,sizeof victory.room);
+    int same=!strcmp(victory.room,v->code);
+    uint64_t scene=melee_scene();
+    unsigned major=scene>>40,minor=(scene>>32)&255;
+    int phase=major==2 && v->native && (minor==2 || minor==4) ? (int)minor : 0;
+    if (victory.scene!=phase) {
+        victory.scene=phase;
+        victory.entered=now;
+    }
+
+    unsigned seats=0,votes=0;
+    for (int i=0;i<4;i++) if (v->seats[i].name[0]) {
+        seats|=1u<<i;
+        if (v->seats[i].vote>=0) votes|=1u<<i;
+    }
+    char state[sizeof victory.last];
+    snprintf(state,sizeof state,"scene=%02x/%02x page=%d native=%d same=%d count=%d/%d seats=%x votes=%x "
+             "stage=%d winner=%d xp=%u wins=%u losses=%u",major,minor,v->screen,v->native,same,
+             v->count,v->mode,seats,votes,v->stage,v->winner,v->stats.xp,v->stats.wins,v->stats.losses);
+    if (strcmp(state,victory.last)) {
+        strcpy(victory.last,state);
+        FILE *out=fopen(DATA_DIR "/arena-victory.log","a");
+        if (out) {
+            fprintf(out,"ms=%llu gx=%u tick=%u %s\n",(unsigned long long)((now-bench.start)/1000),
+                    guest_presented(),(unsigned)scene,state);
+            fclose(out);
+        }
+    }
+
+    if (!same || !phase || !v->connected || bench.read_pending) return;
+    for (unsigned i=0;i<sizeof victory_frames/sizeof victory_frames[0];i++) {
+        if (phase!=victory_frames[i].scene || (victory.requested&(1u<<i)) ||
+            now-victory.entered<victory_frames[i].ms*1000u) continue;
+        if (gl_display_request_game(480,270)) {
+            victory.requested|=1u<<i;
+            victory.pending=victory_frames[i].path;
+            bench.read_pending=2;
+            bench.captured=1;
+        }
+        return;
+    }
+}
+
 static void benchmark_start(int enabled)
 {
     if (!enabled) return;
@@ -129,6 +206,7 @@ static void benchmark_start(int enabled)
         fclose(f);
         if (!unlink(DATA_DIR "/arena.once") && ok==1 && (size==2 || size==4)) {
             arena_mode=size;
+            benchmark_victory_start();
             menu_capture.enabled=!unlink(DATA_DIR "/arena-ui.once");
             bench.scripted=1;
             unlink(DATA_DIR "/arena-test.log");
@@ -157,8 +235,9 @@ static int benchmark_pad(AppPad *pad,uint64_t now)
             arena_page=v.screen;
         }
         if (menu_capture.enabled && benchmark_menu_wait(&v,now)) return 1;
+        if (v.native) return 1; /* Never skip or steer the victory scene. */
         if (v.screen==ARENA_PLAY) {
-            pad->lx=255;
+            pad->lx=victory.stay ? 128:255;
             return 1;
         }
         if (now>=arena_next) {
@@ -242,12 +321,19 @@ static void benchmark_frame(uint64_t before,uint64_t rendered,uint64_t swapped)
     }
 }
 
-/* Only a manual marker during an offline benchmark can request a frame.
- * Exclude its window from timing analysis. The PS5 never sends it anywhere. */
+/* Capture windows are excluded from timing analysis. Files stay local. */
 static void benchmark_readback(void)
 {
     static unsigned char rgb[480*270*3];
-    if (!bench.active || !bench.read_pending) return;
+    if (!bench.active) return;
+    if (victory.enabled && bench.scripted) {
+        ArenaView v;
+        arena_snapshot(&v);
+        unsigned pending=bench.read_pending;
+        benchmark_victory(&v,time_us());
+        if (!pending) return;
+    }
+    if (!bench.read_pending) return;
     bench.captured=1;
     if (bench.read_pending==1) {
         if (gl_display_request_game(480,270)) bench.read_pending=2;
@@ -256,9 +342,12 @@ static void benchmark_readback(void)
     int ready=gl_display_take_game(rgb,480,270);
     if (!ready) return;
     bench.read_pending=0;
-    if (ready<0) return;
+    const char *path=victory.pending;
+    victory.pending=NULL;
+    if (ready<0 || (path && !bench.scripted)) return;
     FILE *f=fopen(DATA_DIR "/capture.tmp","wb");
     if (!f) return;
     int ok=fprintf(f,"P6\n480 270\n255\n")>0 && fwrite(rgb,1,sizeof rgb,f)==sizeof rgb;
-    if (fclose(f)==0 && ok) rename(DATA_DIR "/capture.tmp",DATA_DIR "/capture.ppm");
+    if (fclose(f) || !ok || rename(DATA_DIR "/capture.tmp",path ? path : DATA_DIR "/capture.ppm"))
+        unlink(DATA_DIR "/capture.tmp");
 }

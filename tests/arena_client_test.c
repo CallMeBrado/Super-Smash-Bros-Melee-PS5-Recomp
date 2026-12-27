@@ -68,7 +68,8 @@ static ArenaView show(int expected) {
     Ui ui={.show_fps=1,.show_debug=1};
     UiStats st={.gx_fps=60,.generated_fps=60};
     UiPanels p=ui_draw(&ui,pixels,1920,&st);
-    if (expected==ARENA_PLAY) assert(p.count==3 && p.cutout);
+    if (v.native) assert(p.count==2 && !p.cutout);
+    else if (expected==ARENA_PLAY) assert(p.count==3 && p.cutout);
     else assert(p.count==1 && !p.cutout && p.rects[0].w==1920 && p.rects[0].h==1080);
     assert(ui_draw(&ui,pixels,1920,&st).count==p.count);
     for (int i=0;i<p.count;i++) {
@@ -130,6 +131,21 @@ int main(void) {
     arena_end(120,0,falls,kos);
     v=show(ARENA_RESULT);
     assert(v.stats.xp==226 && v.stats.kos==10 && v.seats[2].wins==7 && v.seats[2].level==3);
+    assert(v.native==1 && v.gained==36);
+    assert(arena_presentation(2));
+    tap(CIRCLE); // a button still held at the KO cannot leave the room
+    assert(show(ARENA_RESULT).native==2);
+    // The native viewport is the middle 1440 columns. Even with every
+    // diagnostic enabled the profile rails must stay in the black bars.
+    usleep(2600000);
+    Ui ui={.show_fps=1,.show_debug=1};
+    UiStats state={.gx_fps=60};
+    UiPanels p=ui_draw(&ui,pixels,1920,&state);
+    assert(p.count==4 && p.rects[0].x+p.rects[0].w<=240 && p.rects[1].x>=1680);
+    state.wide_frame=1;
+    assert(ui_draw(&ui,pixels,1920,&state).count==2);
+    assert(!arena_presentation(0));
+    assert(!show(ARENA_RESULT).native);
     arena_returned();
     tap(CIRCLE);
     arena_shutdown();

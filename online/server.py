@@ -200,7 +200,9 @@ class Room:
             return
         self.relay.book.finish(self,winner,reason,falls,kos,leaving)
         self.state='result'
-        self.deadline=time.monotonic()+8
+        # The first two seconds are the native GAME/TIME finish. Leave
+        # room for the results scene to load and play the winning pose.
+        self.deadline=time.monotonic()+(11 if reason=='complete' and winner!=2 else 8)
         for p in self.seats:
             if p is not leaving:
                 p.send('RESULT',winner,reason,*self.relay.book.stats(p.uid))
@@ -229,18 +231,16 @@ class Room:
         if self.state=='lobby':
             self.start()
         elif self.state=='result':
-            if self.code=='-':
-                for p in self.members():
-                    p.send('DONE')
-                    p.room=None
-                self.relay.rooms.discard(self)
-            else:
-                self.stages=secrets.SystemRandom().sample(STAGES,4)
-                self.state='lobby'
-                self.deadline=0
-                for p in self.members():
-                    p.vote=-1
-                self.lobby()
+            # Keep teams, character picks and seats for both kinds of
+            # room. Public matchmaking can fill any vacated public slot.
+            self.stages=secrets.SystemRandom().sample(STAGES,4)
+            self.state='lobby'
+            self.deadline=0
+            self.frames.clear()
+            self.scores.clear()
+            for p in self.members():
+                p.vote=-1
+            self.lobby()
         else:
             self.cancel('Match timed out')
 

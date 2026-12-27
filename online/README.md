@@ -37,9 +37,19 @@ Leaving during a live match after 180 updates normally forfeits the match
 for the team. Disconnects before then cancel the match. If results are
 already being checked, a missing result cancels the match.
 
-Results stay up for eight seconds. Private rooms keep their code, players
-and fighter choices for another vote. Public matches return to Online Play.
-Circle exits the results screen early.
+For a normal win, the original VS ending and victory animation play locally.
+The relay confirms the result and records XP once. Online names, levels,
+records and your XP gain appear in the side margins after the pose. This
+sequence skips offline statistics, challenger events and card-save prompts.
+
+After about 11 seconds the relay returns the group to stage voting, with
+no confirm button required. Public and private rooms keep their seats,
+teams and fighter choices. Private codes stay the same. Circle leaves the
+room once voting resumes. Public matchmaking can fill vacant public seats.
+
+A draw or forfeit uses the online summary for eight seconds. The summary
+also covers a missing or conflicting native winner when the server has
+confirmed an outcome. Conflicting client scores cancel the match.
 
 ## Menu artwork and controls
 
@@ -89,7 +99,7 @@ and gameplay clock remains about 60 Hz. The relay cancels mismatched
 gameplay checks or conflicting results. It does not simulate the game or
 independently validate a whole match. Treat the records as casual play.
 
-One PS5 and three independent host copies of GALE01 revision 2 completed
+One PS5 at 3840×2160 and three independent host copies of GALE01 revision 2 completed
 scripted doubles matches through the public endpoint. The PS5 also
 completed singles and a private rematch, and its test profile persisted
 through a relay restart. Two host clients verified KO credit. Four physical

@@ -15,15 +15,17 @@ void __real_fn_8001CDB4(CPU *);
 void __real_fn_801A55EC(CPU *);
 void __real_fn_8016E934(CPU *);
 void __real_fn_801B15C8(CPU *);
+void __real_fn_801B16C8(CPU *);
+void __real_fn_8015D00C(CPU *);
 }
 
 namespace {
 constexpr uint32_t mode=0x80479d30, demo=0x8049e548, padlib=0x804c1f78;
 constexpr uint32_t player(unsigned i) {return 0x80453080+i*0xe90;}
-enum Phase {Local,Entering,Loading,Playing,Leaving};
+enum Phase {Local,Entering,Loading,Playing,GameOver,Victory,Leaving};
 Phase phase=Local;
 ArenaPlan plan{};
-unsigned ticks;
+unsigned ticks,winning_side;
 uint8_t old_demo[16];
 
 void exit_scene() { mem_w32(mode+0x34,1); }
@@ -68,17 +70,16 @@ bool finish() {
     if (alive[0] && alive[1] && ticks<ARENA_MAX) return false;
     unsigned winner=alive[0]!=alive[1] ? unsigned(alive[1]>alive[0]) :
         damage[0]!=damage[1] ? unsigned(damage[1]<damage[0]) : 2;
+    winning_side=winner;
     arena_end(ticks,winner,falls,kos);
-    stop(nullptr);
+    if (winner==2 || !arena_presentation(1)) stop(nullptr);
+    else {
+        phase=GameOver;
+        if (alive[0] && alive[1]) mem_w8(0x8046b6a8,1); // native time-up
+    }
     return true;
 }
-void drive() {
-    if (finish()) return;
-    uint64_t pads[4]={};
-    if (!arena_exchange(ticks,ticks%60==0 ? fingerprint() : 0,pads)) {
-        stop(nullptr);
-        return;
-    }
+void write_pads(const uint64_t pads[4]) {
     auto raw=mem_r32(padlib+8)+mem_r8(padlib+1)*48;
     if (raw<0x80000000 || raw>0x817fffd0) {stop("Controller queue unavailable.");return;}
     if (!ticks) std::memset(mem_ptr(padlib+0x34),0,3*0x110);
@@ -90,7 +91,23 @@ void drive() {
         mem_w16(dest+8,0);
         mem_w8(dest+10,i<plan.size?0:0xff);
     }
-    ++ticks;
+}
+
+void drive() {
+    uint64_t pads[4]={};
+    if (phase==Playing && !finish()) {
+        if (!arena_exchange(ticks,ticks%60==0 ? fingerprint() : 0,pads)) {
+            stop(nullptr);
+            return;
+        }
+        write_pads(pads);
+        ++ticks;
+    } else if (phase==GameOver || phase==Victory) {
+        // After the final input all clients run the same unmodified
+        // ending locally. There are no more frame packets or scores.
+        if (!arena_presentation(phase==GameOver ? 1 : 2)) stop(nullptr);
+        else write_pads(pads);
+    }
 }
 }
 
@@ -102,7 +119,8 @@ extern "C" void __wrap_fn_800198E0(CPU *c) {
             phase=Entering;
             exit_scene();
         }
-    } else if (phase==Playing && major==2 && minor==2) {
+    } else if (major==2 && ((minor==2 && (phase==Playing || phase==GameOver)) ||
+                           (minor==4 && phase==Victory))) {
         drive();
     }
     __real_fn_800198E0(c);
@@ -115,6 +133,7 @@ extern "C" void __wrap_fn_8001CDB4(CPU *c) {
     __real_fn_8001CDB4(c);
     if (!transition) return;
     if (phase==Playing || phase==Loading) stop("Match ended before confirmation.");
+    if (phase==GameOver || (phase==Victory && mem_r8(mode+3)!=4)) phase=Leaving;
     if (phase==Entering || phase==Leaving) {
         mem_w8(mode+1,phase==Entering ? 2 : 0);
         mem_w8(mode+12,1);
@@ -142,10 +161,34 @@ extern "C" void __wrap_fn_801A55EC(CPU *c) {
     mem_w8(mode+3,2);
 }
 
-// Use the original VS lifecycle. Bypass local results bookkeeping for
-// network rounds so the online record cannot update offline tournament data.
+// The VS scene exit has already computed its complete results payload.
+// Use the original enter-results callback, without committing offline
+// statistics, starting challenger events or opening a card save prompt.
 extern "C" void __wrap_fn_801B15C8(CPU *c) {
-    if (phase==Local) __real_fn_801B15C8(c);
+    if (phase==Local) { __real_fn_801B15C8(c); return; }
+    if (phase!=GameOver) return;
+    const auto data=mem_r32(c->r[3]+0x14);
+    const auto result=data+12;
+    const bool team=plan.size==4;
+    if (data==0x80479d98 && mem_r8(result+6)==unsigned(team) &&
+        mem_r8(result+(team?14:13))==1 && mem_r8(result+(team?22:16))==winning_side &&
+        arena_presentation(2)) {
+        mem_w8(mode+5,5); // next minor 4 encoded as scene + 1
+        phase=Victory;
+    } else {
+        arena_presentation(0);
+        phase=Leaving;
+    }
+}
+
+extern "C" void __wrap_fn_801B16C8(CPU *c) {
+    if (phase==Local) __real_fn_801B16C8(c);
+    else phase=Leaving;
+}
+
+extern "C" void __wrap_fn_8015D00C(CPU *c) {
+    // The VS scene also marks fighters as played before its exit callback.
+    if (phase==Local || c->lr!=0x8016eb9c) __real_fn_8015D00C(c);
 }
 
 extern "C" void __wrap_fn_8016E934(CPU *c) {

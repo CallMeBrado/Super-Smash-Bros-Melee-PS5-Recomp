@@ -718,6 +718,16 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
         ArenaView arena;
         arena_snapshot(&arena);
         UiRect box=arena_draw(c,&arena);
+        // Give the winning animation the full screen until the native
+        // scoreboard arrives. The game can briefly be wide during loading.
+        static uint64_t records_at;
+        if (arena.native==2 && !stats->wide_frame) {
+            struct timespec t;
+            clock_gettime(CLOCK_MONOTONIC,&t);
+            uint64_t now=(uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+            if (!records_at) records_at=now+2500;
+            if (now>=records_at) victory_records(c,&arena,&panels);
+        } else records_at=0;
         panels.cutout=box.w && box.w<WIDTH;
         if (box.w) panels.rects[panels.count++]=box;
         // Full-screen online pages pause the guest. Its last FPS reading

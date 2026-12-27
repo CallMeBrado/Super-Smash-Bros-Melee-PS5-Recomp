@@ -88,6 +88,7 @@ bool arena_wait_at_menu(bool allowed,ArenaPlan *out) {
 void arena_returned() { std::_Exit(4); }
 void arena_failure(const char *why) { std::fprintf(stderr,"%s\n",why);std::_Exit(5); }
 bool arena_ready() { return true; }
+bool arena_presentation(int) { return false; }
 bool arena_exchange(unsigned,uint32_t,uint64_t pads[4]) {
     mem_w32(0x80452C6C,4); // GALE01 fixed camera
     if (hide_hud) mem_w8(hide_hud,1); // GALE01 ifAll_HideHUD
