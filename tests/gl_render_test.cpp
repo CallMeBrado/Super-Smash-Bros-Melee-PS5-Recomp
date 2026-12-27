@@ -165,8 +165,14 @@ static void check_capture(unsigned tex,std::vector<uint32_t> &ui) {
     const auto finish=glFinish;
     static GLuint transfer,target;
     static int polls=0,maps=0;
+    static bool compute;
+    GLint major,minor;
+    glGetIntegerv(GL_MAJOR_VERSION,&major);
+    glGetIntegerv(GL_MINOR_VERSION,&minor);
+    compute=major*10+minor>=43;
     glFinish=[] { assert(false); };
     glReadPixels=[](GLint x,GLint y,GLsizei w,GLsizei h,GLenum fmt,GLenum type,void *dest) {
+        assert(!compute); // It stalls the display thread on the PS5.
         GLint pbo,fbo;
         glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pbo);
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&fbo);
@@ -182,10 +188,13 @@ static void check_capture(unsigned tex,std::vector<uint32_t> &ui) {
     };
     glMapBufferRange=[](GLenum t,GLintptr start,GLsizeiptr size,GLbitfield flags) {
         ++maps;
+        GLint from;
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&from);
+        transfer=from;
         return map(t,start,size,flags);
     };
     assert(gl_display_request_game(w,h));
-    assert(transfer && transfer!=pack && target);
+    assert(compute || (transfer && transfer!=pack && target));
     assert(!gl_display_request_game(w,h));
     assert(gl_display_take_game(rgb.data(),w,h)==0);
     assert(polls==1 && maps==0 && rgb[0]==0xa5);
@@ -195,7 +204,7 @@ static void check_capture(unsigned tex,std::vector<uint32_t> &ui) {
         result=gl_display_take_game(rgb.data(),w,h);
         if (!result) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    assert(result==1 && maps==1 && rgb.back()==0xa5);
+    assert(result==1 && maps==1 && rgb.back()==0xa5 && transfer && transfer!=pack);
     check_state();
     auto color=[&](int x,int y) {
         auto p=rgb.data()+3*(y*w+x);
@@ -219,37 +228,23 @@ static void check_capture(unsigned tex,std::vector<uint32_t> &ui) {
     assert(gl_display_take_game(rgb.data(),w,h)==-1 && maps==1);
     check_state();
 
-    // A live picture is copied in strips, at most one for each call.
     constexpr int lw=1280,lh=720;
     std::vector<unsigned char> large(lw*lh*3+1,0xa5);
     assert(gl_display_request_game(lw,lh) && !gl_display_request_game(w,h));
     maps=0;
     result=0;
     for (int i=0;i<2000 && !result;i++) {
-        const int before=maps;
         result=gl_display_take_game(large.data(),lw,lh);
-        assert(maps-before<=1);
-        if (result) break;
-        assert(!gl_display_request_game(lw,lh));
-        if (maps==before) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (!result) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    assert(result==1 && maps==6 && large.back()==0xa5);
+    assert(result==1 && maps==1 && large.back()==0xa5);
     check_state();
-    for (int y=2;y<lh;y+=y%120==119 ? 1 : 39) for (int x=0;x<lw;x++) {
+    for (int y=2;y<lh;y+=39) for (int x=0;x<lw;x++) {
         auto p=large.data()+3*(y*lw+x);
         const int got=(p[0]<<16)|(p[1]<<8)|p[2];
         if (y>lh/2-3 && y<lh/2+3) continue;
         assert(got==((x<160 || x>=1120) ? 0 : y<lh/2 ? 0x00ff00 : 0x0000ff));
     }
-    // Half a picture is dropped cleanly, and the small size works again.
-    assert(gl_display_request_game(lw,lh));
-    for (int i=0;i<2000 && maps<8;i++) {
-        assert(!gl_display_take_game(large.data(),lw,lh));
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    assert(maps==8);
-    gl_display_cancel_game();
-    assert(gl_display_take_game(large.data(),lw,lh)==-1);
     assert(gl_display_request_game(w,h));
     gl_display_cancel_game();
     glReadPixels=read_pixels;

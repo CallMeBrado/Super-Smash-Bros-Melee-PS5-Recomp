@@ -21,7 +21,8 @@ const ReportUpdate *reports_update(void) { return &update; }
 enum Kind { IDLE, REPORT, SCREENSHOT, RELEASE, POLL, LIVE_FRAME };
 enum { POLL_SECONDS = 5, LIVE_REPORT_SECONDS = 3, LIVE_HOLD_SECONDS = 20 };
 static char identity[544], delivery[544];
-static unsigned char pixels[REPORT_LIVE_WIDTH * REPORT_LIVE_HEIGHT * 3];
+/* One picture can be read back while the other is being sent. */
+static unsigned char frames[2][REPORT_LIVE_WIDTH * REPORT_LIVE_HEIGHT * 3];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static pthread_t thread;
@@ -34,6 +35,7 @@ static struct {
     enum Kind kind;
     ReportSample sample;
     uint64_t at;
+    const unsigned char *pixels;
     int width, height;
     bool keep, ok, configured, watched;
     ReportControl cfg;
@@ -43,12 +45,13 @@ static struct {
 } job;
 
 static struct Schedule {
-    bool accepted, shots, taken;
+    bool accepted, shots, taken, full; /* full while waiting for the worker */
     uint64_t now, start, next_report, next_shot, last_shot, expires,
              next_update, last_update, last_report, next_poll, next_live, live_until;
     unsigned report_seconds, shot_seconds, ticket;
     ReportLive live;
     enum Kind picture;
+    unsigned char *pixels;
     int width, height;
 } schedule;
 static unsigned sequence;
@@ -115,7 +118,7 @@ static bool picture_path(char *path, size_t size, const char *step, const char *
 
 static void post(void)
 {
-    static unsigned char jpeg[sizeof pixels/2];
+    static unsigned char jpeg[sizeof frames[0]/2];
     static char reply[8192]; /* release notes can fill several KiB */
     char body[768], path[256];
     const char *type;
@@ -152,11 +155,11 @@ static void post(void)
         if (!picture_path(path,sizeof path,"live","jpeg")) return;
         type="image/jpeg";
         data=jpeg;
-        size=report_jpeg(pixels,(uint32_t)job.width,(uint32_t)job.height,55,jpeg,sizeof jpeg);
+        size=report_jpeg(job.pixels,(uint32_t)job.width,(uint32_t)job.height,55,jpeg,sizeof jpeg);
     } else {
         if (!picture_path(path,sizeof path,"screenshot","rgb24")) return;
         type="application/octet-stream";
-        data=pixels;
+        data=job.pixels;
         size=(size_t)job.width*(size_t)job.height*3;
     }
     if (!size || cancel) return;
@@ -287,8 +290,39 @@ static void offer_picture(enum Kind kind, int width, int height)
     schedule.height=height;
     schedule.expires=schedule.now+2*SECOND;
     schedule.taken=false;
+    schedule.pixels=frames[busy && job.pixels==frames[0]];
     if (!++sequence) ++sequence;
     schedule.ticket=sequence;
+}
+
+static bool shot_due(void)
+{
+    return schedule.shot_seconds && schedule.now>=schedule.next_shot;
+}
+
+static bool live_due(void)
+{
+    return schedule.now<schedule.live_until && schedule.now>=schedule.next_live;
+}
+
+static void offer_live(void)
+{
+    /* Keep the average rate when the display cannot hit each time exactly. */
+    const uint64_t period=SECOND/(uint64_t)schedule.live.fps,next=schedule.next_live+period;
+    schedule.next_live=next>schedule.now ? next : schedule.now+period;
+    const bool large=schedule.live.height>=REPORT_LIVE_HEIGHT;
+    offer_picture(LIVE_FRAME,large ? REPORT_LIVE_WIDTH : REPORT_WIDTH,
+                  large ? REPORT_LIVE_HEIGHT : REPORT_HEIGHT);
+}
+
+static void send_picture(void)
+{
+    schedule.full=false;
+    if (schedule.picture==LIVE_FRAME && schedule.now>=schedule.live_until) return;
+    job.pixels=schedule.pixels;
+    job.width=schedule.width;
+    job.height=schedule.height;
+    enqueue(schedule.picture);
 }
 
 void reports_check_update(void)
@@ -356,11 +390,16 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
     schedule.shots=shots && boot_status==2;
     if (!schedule.shots) {
         schedule.ticket=0;
+        schedule.full=false;
         schedule.live_until=0;
         if (job.kind==SCREENSHOT || job.kind==LIVE_FRAME) cancel=true;
     }
     if (schedule.ticket && now>=schedule.expires) schedule.ticket=0;
-    if (busy || schedule.ticket) return;
+    if (busy) {
+        if (schedule.shots && schedule.accepted && !schedule.ticket && !schedule.full &&
+            live_due() && !shot_due()) offer_live();
+        return;
+    }
     if (job.kind!=IDLE) {
         complete();
         job.kind=IDLE;
@@ -379,16 +418,17 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
         enqueue(RELEASE);
         return;
     }
-    if (!schedule.shots || !schedule.accepted) return;
-    if (schedule.shot_seconds && now>=schedule.next_shot) {
+    if (schedule.full) {
+        send_picture();
+        return;
+    }
+    if (schedule.ticket || !schedule.shots || !schedule.accepted) return;
+    if (shot_due()) {
         schedule.last_shot=now;
         schedule.next_shot=now+schedule.shot_seconds*SECOND;
         offer_picture(SCREENSHOT,REPORT_WIDTH,REPORT_HEIGHT);
-    } else if (live && now>=schedule.next_live) {
-        const bool large=schedule.live.height>=REPORT_LIVE_HEIGHT;
-        schedule.next_live=now+SECOND/(uint64_t)schedule.live.fps;
-        offer_picture(LIVE_FRAME,large ? REPORT_LIVE_WIDTH : REPORT_WIDTH,
-                      large ? REPORT_LIVE_HEIGHT : REPORT_HEIGHT);
+    } else if (live_due()) {
+        offer_live();
     } else if (!live && now>=schedule.next_poll) {
         schedule.next_poll=now+POLL_SECONDS*SECOND;
         enqueue(POLL);
@@ -399,7 +439,7 @@ unsigned reports_want_frame(unsigned char **rgb, int *width, int *height)
 {
     if (!rgb || !schedule.ticket || schedule.taken) return 0;
     schedule.taken=true;
-    *rgb=pixels;
+    *rgb=schedule.pixels;
     *width=schedule.width;
     *height=schedule.height;
     return schedule.ticket;
@@ -415,9 +455,9 @@ void reports_finish_frame(unsigned ticket,bool success)
     if (!reports_pending(ticket)) return;
     schedule.ticket=0;
     if (!success) return;
-    job.width=schedule.width;
-    job.height=schedule.height;
-    enqueue(schedule.picture);
+    schedule.full=true;
+    /* A reply that has not been read yet goes first. */
+    if (!busy && job.kind==IDLE) send_picture();
 }
 
 #else

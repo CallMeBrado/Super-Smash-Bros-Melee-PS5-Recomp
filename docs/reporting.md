@@ -20,10 +20,10 @@ While the maintainer watches a session on the dashboard, the game also sends liv
 
 - Live View follows **Send anonymous logs**, so switching that off stops it at once. It is also off for each project on the dashboard until the maintainer ticks **Game reporting > Live view**.
 - The game asks `/api/v1/poll` every five seconds whether someone is watching, with the project key and the two random IDs. The answer can also carry a message. If the server has no such address, it asks every 30 seconds.
-- While someone is watching, it posts JPEG pictures to `/api/v1/live`: 1280×720 at up to five a second, or 480×270 once a second in the light mode. Status reports follow every three seconds.
+- While someone is watching, it posts JPEG pictures to `/api/v1/live`: 1280×720 at five, ten or fifteen a second as the maintainer picks, or 480×270 once a second in the light mode. Status reports follow every three seconds.
 - The first answer without a viewer ends it. The server keeps saying yes for 20 seconds after the maintainer leaves. If the server stops answering, the game stops after 20 seconds.
 - Pictures show the game only, as screenshots do: setup, the settings menu, error screens and Online Play send nothing. The collector keeps the newest picture in memory and never saves it.
-- The GPU copy never waits. Large pictures are copied over several frames, then scaled and compressed by the network worker. One HTTPS connection is kept open for all of it.
+- The GPU scales each picture and the copy never waits. The network worker compresses it and sends it over one HTTPS connection while the next one is read. A slow connection lowers the rate, not the speed of the game.
 
 ## Notifications and updates
 

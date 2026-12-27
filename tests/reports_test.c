@@ -37,6 +37,7 @@ static atomic_int response, release_code = 200;
 static _Atomic(const char *) controls;
 static _Atomic(const char *) watching = "{\"ok\":true}"; /* poll and picture replies */
 static atomic_int live_code = 200;
+static atomic_bool live_hold; /* the server has not answered yet */
 static _Atomic(const char *) release = "{\"ok\":true,\"update\":0,\"latest\":\"1.0.0\",\"notes\":\"\"}";
 enum { WAIT_FOR_CANCEL = -1 };
 static uint64_t check_due;
@@ -148,6 +149,7 @@ int https_post_keep(const char *host, unsigned port, const char *path, const cha
         const unsigned char *jpeg = data;
         assert(length > 600 && jpeg[0] == 0xff && jpeg[1] == 0xd8 && jpeg[length - 1] == 0xd9);
         ++live;
+        for (int i = 0; i < 3000 && live_hold && !*cancel; ++i) usleep(1000);
     }
     return reply_with(live_code, watching, reply, capacity, cancel);
 }
@@ -518,7 +520,11 @@ static void live_picture(uint64_t now, int height)
     for (int i = 0; i < w * h * 3; ++i) p[i] = (unsigned char)(i / 3 % w * 255 / w);
     live_height = height;
     reports_finish_frame(ticket, true);
-    wait_count(&live, before + 1);
+    /* It may have to wait for a report that is on its way. */
+    for (int i = 0; i < 3000 && live == before; ++i) at(now);
+    assert(live == before + 1);
+    /* Let its reply in, or the next picture is asked for while this one is sent. */
+    usleep(30000);
 }
 
 /* Let a finished job settle at the same moment and check nothing was offered. */
@@ -572,7 +578,7 @@ static void live_view(void)
     watch(light);
     live_picture(39 * SEC, 720);
     live_picture(40 * SEC, 270);
-    quiet(41 * SEC - 1);
+    quiet(40 * SEC + SEC / 5 - 1); /* still in step with the faster rate */
     /* The first reply that says nobody is watching ends it. */
     watch(off);
     live_picture(41 * SEC, 270);
@@ -644,10 +650,73 @@ static void live_view(void)
 
     ReportLive l;
     assert(report_live(&l, "{\"live\":2}") && l.fps == 1 && l.height == 270);
-    assert(report_live(&l, "{\"live\":1,\"live_fps\":60,\"live_h\":2160}") && l.fps == 5 && l.height == 720);
+    assert(report_live(&l, "{\"live\":1,\"live_fps\":60,\"live_h\":2160}") && l.fps == 15 && l.height == 720);
     static const char *const bad[] = {off, "", "{\"live\":0}", "{\"live\":11}", "{\"live\":\"1\"}",
         "{\"live\":1,\"live\":1}", "{\"notice\":\"\\\"live\\\":1\"}", "{\"live\":1"};
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) assert(!report_live(&l, bad[i]));
+}
+
+/* Fifteen a second needs the next picture read while the last is sent. */
+static void fast_live(void)
+{
+    static const char on[] = "{\"ok\":true,\"live\":1,\"live_fps\":15,\"live_h\":720,\"shot_interval\":0}";
+    unsigned char *first, *second, *other;
+    int w, h;
+    start("{\"shot_interval\":0}", 200);
+    watch(on);
+    live = 0;
+    at(10 * SEC);
+    live_picture(10 * SEC, 720);
+    settle(10 * SEC, 2, REPORTS_DELIVERED);
+    live_picture(10 * SEC + SEC / 10, 720);
+    live_hold = true;
+    const uint64_t t = 10 * SEC + SEC / 5;
+    unsigned ticket = 0;
+    for (int i = 0; i < 1000 && !ticket; ++i) {
+        at(t);
+        ticket = reports_want_frame(&first, &w, &h);
+    }
+    assert(ticket && w == 1280 && h == 720);
+    memset(first, 40, 1280 * 720 * 3);
+    reports_finish_frame(ticket, true);
+    wait_count(&live, 3);
+    /* The server has not answered. The second picture uses the other buffer. */
+    at(t + SEC / 30);
+    no_ticket();
+    at(t + SEC / 10);
+    ticket = reports_want_frame(&second, &w, &h);
+    assert(ticket && first != second);
+    memset(second, 90, 1280 * 720 * 3);
+    reports_finish_frame(ticket, true);
+    /* It waits its turn, and there is no third. */
+    at(t + SEC / 5);
+    at(t + SEC / 4);
+    assert(!reports_want_frame(&other, &w, &h) && live == 3);
+    live_hold = false;
+    for (int i = 0; i < 1000 && live < 4; ++i) at(t + SEC / 4);
+    assert(live == 4);
+    /* A waiting picture is dropped when the settings menu opens. */
+    usleep(30000);
+    live_hold = true;
+    ticket = 0;
+    for (int i = 0; i < 1000 && !ticket; ++i) {
+        at(t + SEC / 2);
+        ticket = reports_want_frame(&first, &w, &h);
+    }
+    assert(ticket);
+    reports_finish_frame(ticket, true);
+    wait_count(&live, 5);
+    at(t + SEC);
+    ticket = reports_want_frame(&second, &w, &h);
+    assert(ticket && first != second);
+    reports_finish_frame(ticket, true);
+    tick(t + SEC, true, false, 2);
+    live_hold = false;
+    for (int i = 0; i < 30; ++i) at(t + SEC + 1);
+    no_ticket();
+    assert(live == 5);
+    reports_shutdown();
+    watching = "{\"ok\":true}";
 }
 
 static void damaged_identity(void)
@@ -692,6 +761,7 @@ int main(void)
     console();
     cancellation();
     live_view();
+    fast_live();
     damaged_identity();
     assert(!unlink(id_path) && !unlink(log_path));
 #else

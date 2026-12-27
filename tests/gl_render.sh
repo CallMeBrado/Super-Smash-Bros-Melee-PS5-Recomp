@@ -21,4 +21,6 @@ cache="$out/cache-$$.bin"
 "$out/render" 480 "$cache"
 "$out/render" 1440 "$cache"
 "$out/render" 2160 "$cache"
+# Pictures of the game fall back to glReadPixels without compute shaders.
+MESA_GL_VERSION_OVERRIDE=3.3 "$out/render" 480 "$cache"
 "$out/render" 2160 "$cache" native
