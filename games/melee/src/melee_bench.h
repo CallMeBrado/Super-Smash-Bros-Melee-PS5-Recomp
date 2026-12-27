@@ -259,7 +259,13 @@ static int benchmark_pad(AppPad *pad,uint64_t now)
             return 1;
         }
         if (now>=arena_next) {
-            if (!arena_phase && n>200 && v.available) {pad->buttons=0x1000;arena_phase=1;}
+            if (!arena_phase && n>140) {
+                // Use the same path as a player. Skip the opening movie,
+                // press Start on the title, then Triangle at the root.
+                unsigned major=(unsigned)(melee_scene()>>40);
+                if (v.available) {pad->buttons=0x1000;arena_phase=1;}
+                else if (major==0x18 || major==0) pad->buttons=8;
+            }
             else if (arena_phase==1 && v.screen==ARENA_HOME && v.connected) {
                 if (arena_mode==4 && !v.cursor) pad->buttons=64;
                 else {pad->buttons=0x8000;arena_phase=2;}

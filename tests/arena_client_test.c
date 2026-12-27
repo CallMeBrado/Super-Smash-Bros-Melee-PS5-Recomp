@@ -95,8 +95,12 @@ int main(void) {
     assert(!mkdir("profiles",0700) && !mkdir("profiles/00000001",0700));
     ArenaPlan plan;
     arena_init(".",1);
+    assert(!arena_wait_at_menu(true,false,&plan)); // title or movie
     tap(TRI);
-    assert(!arena_active() && !arena_wait_at_menu(true,&plan));
+    assert(!arena_active());
+    assert(!arena_wait_at_menu(false,false,&plan)); // other scenes
+    tap(TRI);
+    assert(!arena_active() && !arena_wait_at_menu(true,true,&plan));
     tap(TRI);
     assert(show(ARENA_HOME).online==4);
     tap(UP);tap(X);
@@ -119,7 +123,7 @@ int main(void) {
     assert(show(ARENA_LOBBY).cursor==3);
     tap(RIGHT);tap(X);
     show(ARENA_LOAD);
-    assert(arena_wait_at_menu(true,&plan) && plan.seat==2 && plan.stage==8 && plan.seed==777);
+    assert(arena_wait_at_menu(true,false,&plan) && plan.seat==2 && plan.stage==8 && plan.seed==777);
     assert(arena_ready());
     show(ARENA_PLAY);
     arena_pad(0x0100640000000000ULL);
@@ -167,12 +171,12 @@ int main(void) {
     tap(CIRCLE);
     arena_shutdown();
     arena_init(".",1);
-    assert(!arena_wait_at_menu(true,&plan));
+    assert(!arena_wait_at_menu(true,true,&plan));
     tap(TRI);
     assert(show(ARENA_HOME).pick==11);
     tap(SQUARE);tap(X);
     show(ARENA_ERROR); // Unsolicited match without a lobby must fail closed.
-    assert(!arena_wait_at_menu(true,&plan));
+    assert(!arena_wait_at_menu(true,true,&plan));
     arena_shutdown();
     assert(sessions==2);
     assert(!unlink("profiles/00000001/arena.key") && !unlink("profiles/00000001/fighter.ini"));

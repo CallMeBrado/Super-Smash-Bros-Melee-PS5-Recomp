@@ -140,8 +140,12 @@ void drive() {
 extern "C" void __wrap_fn_800198E0(CPU *c) {
     const unsigned major=mem_r8(mode),minor=mem_r8(mode+3);
     if (phase==Local) {
-        bool allowed=major==0 || major==1 || (major==0x18 && (minor==0 || minor==2));
-        if (arena_wait_at_menu(allowed,&plan)) {
+        // GALE01 shares scene 1/0 between the root and all submenus.
+        // An existing room can still resume at the title after a match.
+        const bool menu=major==1 && minor==0;
+        const bool main=menu && mem_r8(0x804a04f0)==0 && mem_r16(0x804d6bc8)==0;
+        const bool can_wait=major==0 || menu || (major==0x18 && (minor==0 || minor==2));
+        if (arena_wait_at_menu(can_wait,main,&plan)) {
             phase=Entering;
             exit_scene();
         }

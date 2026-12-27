@@ -443,9 +443,9 @@ void arena_shutdown(void) {
     a.started=false;
 }
 
-bool arena_wait_at_menu(bool allowed,ArenaPlan *plan) {
-    available=allowed;
-    if (!allowed || !visible) return false;
+bool arena_wait_at_menu(bool can_wait,bool main_menu,ArenaPlan *plan) {
+    available=can_wait && main_menu;
+    if (!can_wait || !visible) return false;
     pthread_mutex_lock(&mutex);
     while (!a.closing && !a.pending && a.ui.screen!=ARENA_CLOSED)
         pthread_cond_wait(&changed,&mutex);

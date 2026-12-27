@@ -2,8 +2,9 @@
 
 ## Playing a match
 
-Open Online Play with Triangle at the title screen or main menu. The count
-shows connected online profiles, including fighters already playing.
+Press Options on the title screen. The Online Play prompt and Triangle
+shortcut are available only on the top-level Main Menu. The count shows
+connected online profiles, including fighters already playing.
 Choose 1v1 or 2v2 with the D-pad or left stick.
 
 | Button | Action |

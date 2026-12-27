@@ -6,8 +6,8 @@ disc only. The ISO and translated game code stay local.
 
 ## Online Play (beta)
 
-Press **Triangle** when the Online Play prompt appears on the title or main
-menu. Highlight **1v1** or **2v2**. Press **Cross** for a public match,
+Press **Options** on the title screen, then **Triangle** on the Main Menu.
+Highlight **1v1** or **2v2**. Press **Cross** for a public match,
 **Square** to host or **Triangle** to enter a six-digit private room code.
 Choose a portrait and vote for a stage. Tied matches continue in Sudden Death.
 Press **Square** on Zelda to switch to Sheik. Doubles requires four consoles

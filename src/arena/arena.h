@@ -40,7 +40,7 @@ bool arena_active(void);
 void arena_pad(uint64_t pad);
 
 /* Only the guest thread can change scenes or commit simulated frames. */
-bool arena_wait_at_menu(bool allowed,ArenaPlan *plan);
+bool arena_wait_at_menu(bool can_wait,bool main_menu,ArenaPlan *plan);
 bool arena_ready(void);
 bool arena_exchange(unsigned tick,uint32_t digest,uint64_t pads[4]);
 void arena_tie(unsigned ticks,unsigned mask,const unsigned falls[4],const unsigned kos[4]);

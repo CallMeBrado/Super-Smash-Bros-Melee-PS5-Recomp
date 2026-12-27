@@ -80,7 +80,7 @@ bool save(const char *path) {
 }
 
 // The offline tool substitutes a deterministic plan for matchmaking.
-bool arena_wait_at_menu(bool allowed,ArenaPlan *out) {
+bool arena_wait_at_menu(bool allowed,bool,ArenaPlan *out) {
     if (!allowed || frames<45) return false;
     *out={2,0,15390,unsigned(stage),{2,8,0,0}};
     return true;
