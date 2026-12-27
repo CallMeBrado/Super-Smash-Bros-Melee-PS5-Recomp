@@ -6,6 +6,12 @@ The default is a 16:9 fight camera at a 60 Hz cap. For the original
 framing, set **Graphics → Widescreen** to **Off**. The host benchmark
 has the same default. Use `python3 -B build.py bench --standard` for 4:3.
 
+**Options → Sound** in the original game remembers Mono or Stereo for the
+PS5 user who launched the game. Stereo is the default. Mono sends the same
+mix to the left and right channels, including during the opening movie.
+The one-byte `sound-mode.bin` preference lives next to that user's
+`memcard_a.raw` and persists through application updates.
+
 The renderer recognizes GALE01's full-size battle projection by its
 near and far planes. It scales both horizontal projection coefficients
 by 3/4 before clipping. The original 4:3 image occupies the middle 75%

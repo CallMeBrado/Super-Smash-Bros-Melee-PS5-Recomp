@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Coalesce GALE01's EXI writes at the GameCube CARD sector boundary."""
+"""Adapt the pinned EXI runtime for Melee memory cards and sound settings."""
 from pathlib import Path
 
 from tools.game import require, write
@@ -107,5 +107,38 @@ def generate(rt: Path, out: Path) -> Path:
         require(code.count(before) == 1, 'Unexpected memory card implementation in pinned runtime')
         code = code.replace(before, after)
     path = out/'memcard.cpp'
+    write(path, code)
+    return path
+
+
+def generate_exi(rt: Path, out: Path) -> Path:
+    """Restore the audio preference before the runtime computes the SRAM checksum."""
+    code = (rt/'hw/exi.cpp').read_text(encoding='utf-8').replace('#include "../', '#include "')
+    for before, after in [
+        ('#include "memcard.h"', '#include "hw/memcard.h"\n#include "save_card.h"\n#include "sound.h"'),
+        ('static void sram_init() {', """static constexpr uint8_t stereo_bit = 0x04;
+static bool saved_stereo;
+
+static void sram_init() {"""),
+        ('    g_sram[0x13] = 0x2C;', """    saved_stereo = save_card::load_stereo();
+    g_sram[0x13] = saved_stereo ? 0x2C : 0x28;
+    audio_set_mono(!saved_stereo);"""),
+        # EXI encodes the first byte's index in units of 64. Support both
+        # the SDK's full SRAM transaction and transfers starting at a flag.
+        ('(addr & 0x7FFFFF00u) == 0x20000100u',
+         'addr >= 0x20000100u && addr < 0x20000100u + (64u << 6)'),
+        ('            if (write) g_sram[o] = in; else out = g_sram[o];', """            if (write) {
+                g_sram[o] = in;
+                if (o == 0x13) {
+                    const bool stereo = (in & stereo_bit) != 0;
+                    audio_set_mono(!stereo);
+                    if (stereo != saved_stereo && save_card::store_stereo(stereo))
+                        saved_stereo = stereo;
+                }
+            } else out = g_sram[o];"""),
+    ]:
+        require(code.count(before) == 1, 'Unexpected EXI implementation in pinned runtime')
+        code = code.replace(before, after)
+    path = out/'exi.cpp'
     write(path, code)
     return path

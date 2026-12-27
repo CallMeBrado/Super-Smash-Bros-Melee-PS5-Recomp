@@ -13,7 +13,7 @@
 namespace save_card {
 namespace {
 constexpr size_t block=8192, capacity=64*block;
-std::string profile;
+std::string profile, sound_path;
 bool mounted;
 
 bool directory(const std::string &path) {
@@ -111,6 +111,7 @@ Read load(const std::string &path, std::vector<uint8_t> &data) {
 
 const char *select_profile(const char *data, int32_t user) {
     mounted=false;
+    sound_path.clear();
     if (!data || !*data || user<0 || user==0xff) return nullptr;
     const std::string root=data;
     char owner[9];
@@ -118,11 +119,21 @@ const char *select_profile(const char *data, int32_t user) {
     std::string profiles=root+"/profiles";
     profile=profiles+"/"+owner;
     if (!directory(profiles) || !directory(profile)) return nullptr;
+    sound_path=profile+"/sound-mode.bin";
     profile+="/memcard_a.raw";
     return profile.c_str();
 }
 
 bool ready() { return mounted; }
+
+bool load_stereo() {
+    uint8_t value=1;
+    return sound_path.empty() || read_file(sound_path,&value,1)!=Read::Complete || value!=0;
+}
+
+bool store_stereo(bool stereo) {
+    return !sound_path.empty() && replace(sound_path,{static_cast<uint8_t>(stereo)});
+}
 }
 
 MemCard::MemCard(const std::string &path, uint32_t size_mbit)

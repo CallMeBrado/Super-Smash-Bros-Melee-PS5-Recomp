@@ -142,6 +142,8 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
     else:
         card = card_device(out)
     overrides = {RT/'hw/memcard.cpp': card, RT/'gx/texture.cpp': texture}
+    if slug == 'melee':
+        overrides[RT/'hw/exi.cpp'] = melee_card.generate_exi(RT, out)
     units = [gen/s for s in generated]
     if slug == 'melee':
         from tools import melee_jumps

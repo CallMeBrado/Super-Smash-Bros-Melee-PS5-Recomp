@@ -28,6 +28,7 @@ constexpr unsigned frames = AudioGain::frames;
 std::atomic<bool> running{false};
 std::atomic<unsigned> peak{0};
 std::atomic<int> volume{100};
+std::atomic<bool> mono{false};
 pthread_t mixer;
 
 #ifdef __PROSPERO__
@@ -100,6 +101,11 @@ void *mix(void *)
 }
 } // namespace
 
+void audio_set_mono(bool on)
+{
+    mono.store(on,std::memory_order_relaxed);
+}
+
 void audio_set_volume(unsigned percent)
 {
     volume.store(percent>100 ? 100 : int(percent),std::memory_order_relaxed);
@@ -110,6 +116,14 @@ AudioGain::AudioGain() : current(volume.load(std::memory_order_relaxed)) {}
 void AudioGain::apply(int16_t (&stereo)[frames * 2])
 {
     const int target=volume.load(std::memory_order_relaxed);
+    // Melee mixes sound effects itself, but streamed audio can still
+    // be stereo. Combine the final mix once, including movies and music.
+    if (mono.load(std::memory_order_relaxed)) {
+        for (unsigned i=0;i<frames*2;i+=2) {
+            const int sample=(int(stereo[i])+stereo[i+1])/2;
+            stereo[i]=stereo[i+1]=int16_t(sample);
+        }
+    }
     if (current==100 && target==100) return;
     if (!current && !target) {
         std::memset(stereo,0,sizeof stereo);

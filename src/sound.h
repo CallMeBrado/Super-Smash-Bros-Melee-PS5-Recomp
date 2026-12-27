@@ -8,6 +8,7 @@ bool audio_open();
 void audio_close();
 unsigned audio_peak();  /* largest absolute PCM sample since the previous read */
 void audio_set_volume(unsigned percent);
+void audio_set_mono(bool on);
 
 // The mixer owns the ramp, so updates from the UI cannot split a stereo pair.
 struct AudioGain {
