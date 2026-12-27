@@ -11,6 +11,9 @@
 
 #define REPORT_DEFAULT_SERVER "logs.callmebrado.xyz"
 
+/* The update check names the game and its version, and carries no IDs. */
+#define REPORT_RELEASE "{\"project\":\"" GCF_REPORT_PROJECT "\",\"version\":\"" GCF_REPORT_VERSION "\"}"
+
 typedef struct {
     unsigned uptime, fps, render_height, pad_mask;
     uint32_t pc;

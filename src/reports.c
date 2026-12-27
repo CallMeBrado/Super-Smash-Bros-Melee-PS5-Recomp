@@ -5,6 +5,8 @@
 
 static int status = REPORTS_OFF;
 int reports_status(void) { return status; }
+static ReportUpdate update;
+const ReportUpdate *reports_update(void) { return &update; }
 
 #ifdef GCF_HTTPS
 #include "https_post.h"
@@ -15,7 +17,7 @@ int reports_status(void) { return status; }
 #include <stdatomic.h>
 
 #define SECOND UINT64_C(1000000)
-enum Kind { IDLE, REPORT, SCREENSHOT };
+enum Kind { IDLE, REPORT, SCREENSHOT, RELEASE };
 static char identity[544], delivery[544];
 static unsigned char pixels[REPORT_WIDTH * REPORT_HEIGHT * 3];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -32,14 +34,24 @@ static struct {
     uint64_t at;
     bool ok, configured;
     ReportControl cfg;
+    ReportNotice notice;
+    ReportUpdate update;
 } job;
 
 static struct Schedule {
     bool accepted, shots, taken;
-    uint64_t now, start, next_report, next_shot, last_shot, expires;
+    uint64_t now, start, next_report, next_shot, last_shot, expires,
+             next_update, last_update;
     unsigned report_seconds, shot_seconds, ticket;
 } schedule;
 static unsigned sequence;
+
+/* A server repeats a notice in every reply while it lasts. Show it once. */
+static struct {
+    ReportNotice next;
+    int64_t shown[8];
+    unsigned count;
+} notices;
 
 static void result(const char *step, int code)
 {
@@ -67,13 +79,39 @@ static bool load_ids(void)
     return identified;
 }
 
+static void read_release(int code, const char *reply)
+{
+    ReportUpdate *u=&job.update;
+    int64_t newer=0;
+    char error[32]="";
+    const ReportField fields[]={
+        {.name="update",.number=&newer},
+        {.name="latest",.text=u->latest,.size=sizeof u->latest},
+        {.name="notes",.text=u->notes,.size=sizeof u->notes},
+        {.name="error",.text=error,.size=sizeof error},
+    };
+    if (!report_fields(reply,fields,4)) return;
+    if (code==503 && !strcmp(error,"not checked yet")) u->state=UPDATE_UNLISTED;
+    if (code==200 && u->latest[0]) u->state=newer ? UPDATE_AVAILABLE : UPDATE_CURRENT;
+}
+
 static void post(void)
 {
-    char body[768], path[256], reply[4096]={0};
+    static char reply[8192]; /* release notes can fill several KiB */
+    char body[768], path[256];
     const char *type;
     const void *data;
     size_t size;
     job.ok=job.configured=false;
+    job.notice.id=0;
+    reply[0]=0;
+    if (job.kind==RELEASE) {
+        job.update=(ReportUpdate){.state=UPDATE_FAILED};
+        int code=https_post(REPORT_DEFAULT_SERVER,443,"/api/v1/release","application/json",
+                            REPORT_RELEASE,sizeof REPORT_RELEASE-1,reply,sizeof reply,&cancel);
+        if (!cancel) read_release(code,reply);
+        return;
+    }
     if (job.kind==REPORT) {
         if (!load_ids()) {
             result("Identity error",errno);
@@ -99,8 +137,10 @@ static void post(void)
     if (cancel) return;
     result(job.kind==REPORT ? "Report HTTPS" : "Screenshot HTTPS",code);
     job.ok=code>=200 && code<300;
-    if (job.ok && job.kind==REPORT)
+    if (job.ok && job.kind==REPORT) {
         job.configured=report_controls(&job.cfg,reply);
+        report_notice(&job.notice,reply);
+    }
 }
 
 static void *worker(void *unused)
@@ -123,7 +163,11 @@ static void enqueue(enum Kind kind)
 {
     if (!started) {
         started=pthread_create(&thread,NULL,worker,NULL)==0;
-        if (!started) { status=REPORTS_FAILED; return; }
+        if (!started) {
+            status=REPORTS_FAILED;
+            update.state=UPDATE_FAILED;
+            return;
+        }
     }
     job.kind=kind;
     job.at=schedule.now;
@@ -136,11 +180,27 @@ static void enqueue(enum Kind kind)
     pthread_mutex_unlock(&lock);
 }
 
+static void receive_notice(void)
+{
+    if (!job.notice.id) return;
+    for (unsigned i=0;i<8;++i) if (notices.shown[i]==job.notice.id) return;
+    notices.shown[notices.count++%8]=job.notice.id;
+    notices.next=job.notice;
+}
+
 static void complete(void)
 {
     if (cancel) return;
+    if (job.kind==RELEASE) {
+        bool failed=job.update.state==UPDATE_FAILED;
+        if (failed) schedule.next_update=schedule.now+120*SECOND;
+        /* A background check that fails keeps the last good answer. */
+        if (!failed || update.state==UPDATE_CHECKING) update=job.update;
+        return;
+    }
     status=job.ok ? REPORTS_DELIVERED : REPORTS_FAILED;
     if (job.kind!=REPORT) return;
+    receive_notice();
     schedule.accepted=job.ok;
     if (!job.configured) return;
     ReportControl cfg=job.cfg;
@@ -160,12 +220,31 @@ static void disable(void)
     cancel=true;
     schedule=(struct Schedule){0};
     status=REPORTS_OFF;
+    update.state=UPDATE_OFF;
+    notices.next.id=0;
+}
+
+void reports_check_update(void)
+{
+    if (status==REPORTS_OFF || (busy && job.kind==RELEASE) ||
+        (schedule.last_update && schedule.now<schedule.last_update+10*SECOND)) return;
+    schedule.next_update=schedule.now;
+    update.state=UPDATE_CHECKING;
+}
+
+bool reports_notice(char *out, size_t size)
+{
+    if (!notices.next.id) return false;
+    snprintf(out,size,"%s",notices.next.text);
+    notices.next.id=0;
+    return true;
 }
 
 void reports_init(const char *directory)
 {
     if (started) reports_shutdown();
     disable();
+    memset(&notices,0,sizeof notices);
     identity[0]=delivery[0]=0;
     if (!directory || !*directory || strlen(directory)>511) return;
     snprintf(identity,sizeof identity,"%s/report-id.bin",directory);
@@ -201,6 +280,8 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
         schedule.start=now;
         schedule.next_report=now+5*SECOND;
         schedule.next_shot=now+10*SECOND;
+        schedule.next_update=now+20*SECOND;
+        update.state=UPDATE_CHECKING;
         schedule.report_seconds=60;
         schedule.shot_seconds=300;
     }
@@ -220,6 +301,12 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
         schedule.next_report=now+schedule.report_seconds*SECOND;
         job.sample=(ReportSample){(unsigned)((now-schedule.start)/SECOND),fps,height,pad_mask,pc,boot_status};
         enqueue(REPORT);
+        return;
+    }
+    if (now>=schedule.next_update) {
+        schedule.last_update=now;
+        schedule.next_update=now+1800*SECOND;
+        enqueue(RELEASE);
         return;
     }
     if (!schedule.shots || !schedule.accepted || !schedule.shot_seconds || now<schedule.next_shot)
@@ -253,15 +340,18 @@ void reports_finish_frame(unsigned ticket,bool success)
 }
 
 #else
-void reports_init(const char *directory) { (void)directory; status=REPORTS_OFF; }
+void reports_init(const char *directory) { (void)directory; status=REPORTS_OFF; update.state=UPDATE_OFF; }
 void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
                   unsigned height, unsigned pad_mask, uint32_t pc, int boot_status)
 {
     (void)shots; (void)now; (void)fps; (void)height; (void)pad_mask; (void)pc; (void)boot_status;
     status=enabled ? REPORTS_OFFLINE : REPORTS_OFF;
+    update.state=enabled ? UPDATE_OFFLINE : UPDATE_OFF;
 }
+void reports_check_update(void) {}
+bool reports_notice(char *out, size_t size) { (void)out; (void)size; return false; }
 unsigned reports_want_frame(unsigned char **rgb) { (void)rgb; return 0; }
 bool reports_pending(unsigned ticket) { (void)ticket; return false; }
 void reports_finish_frame(unsigned ticket,bool success) { (void)ticket; (void)success; }
-void reports_shutdown(void) { status=REPORTS_OFF; }
+void reports_shutdown(void) { status=REPORTS_OFF; update.state=UPDATE_OFF; }
 #endif

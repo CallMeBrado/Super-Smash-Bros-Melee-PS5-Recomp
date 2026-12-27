@@ -25,7 +25,7 @@ enum {
     PAD_CROSS = 0x4000, PAD_SQUARE = 0x8000, PAD_TOUCH = 0x100000
 };
 enum { CAP, RESOLUTION, WIDESCREEN, INTERPOLATION, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO,
-       LOGS, UPLOAD, ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
+       LOGS, NOTIFICATIONS, UPDATES, UPLOAD, ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
        ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, CONTROLS, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION,
@@ -39,7 +39,7 @@ static const int graphics_rows[] = {CAP, RESOLUTION,
 static const int picture_rows[] = {ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, CLOSE_MENU};
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
 static const int control_rows[] = {ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU};
-static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, CLOSE_MENU};
+static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, NOTIFICATIONS, UPLOAD, UPDATES, CLOSE_MENU};
 static const int *const rows[] = {graphics_rows,picture_rows,gameplay_rows,control_rows,system_rows};
 static const char *const tabs[] = {"Graphics","Picture","Play","Controls","System"};
 static const char *const actions[BIND_COUNT]={"A","B","X","Y","Z","L","R","Start",
@@ -67,7 +67,7 @@ static int find_value(const int *values, int count, int n)
 void ui_init(Ui *ui, const char *ini_path)
 {
     *ui=(Ui){.ini_path=ini_path, .show_fps=1, .target_fps=60, .render_height=480,
-             .anonymous_logs=1, .hd_textures=1,
+             .anonymous_logs=1, .notifications=1, .hd_textures=1,
              .picture={100,100,100}, .anisotropy=1, .max_anisotropy=1,
              .volume=100, .dead_zone=15, .sensitivity=100, .tune={.right_dead=15,.trigger=234}};
 #ifdef MELEE_WIDESCREEN
@@ -139,6 +139,7 @@ void ui_init(Ui *ui, const char *ini_path)
 #endif
 #endif
         if (!strcmp(key, "hd_textures")) ui->hd_textures=n;
+        if (!strcmp(key, "notifications")) ui->notifications=n;
         if (!strcmp(key, "fps_counter")) ui->show_fps=n;
         if (!strcmp(key, "debug_info")) ui->show_debug=n;
     }
@@ -169,13 +170,15 @@ static int save_settings(const Ui *ui)
         "volume = %d\ndead_zone = %d\nsensitivity = %d\nhd_textures = %d\n"
         "right_dead = %d\ntrigger = %d\nswap_sticks = %d\n"
         "# anonymous_logs: 1 sends anonymous performance data and game screenshots, 0 sends nothing.\n"
-        "anonymous_logs = %d\n",
+        "anonymous_logs = %d\n"
+        "# notifications: 1 shows messages from the maintainer and new versions during the game.\n"
+        "notifications = %d\n",
         ui->target_fps, ui->render_height, ui->anti_aliasing, ui->sharpness,
         ui->show_fps, ui->show_debug, ui->anisotropy,
         ui->picture.brightness, ui->picture.contrast, ui->picture.saturation,
         ui->volume, ui->dead_zone, ui->sensitivity, ui->hd_textures,
         t->right_dead, t->trigger, t->swap_sticks,
-        ui->anonymous_logs);
+        ui->anonymous_logs, ui->notifications);
 #ifdef MELEE_WIDESCREEN
     if (fprintf(file,"widescreen = %d\n",ui->widescreen)<0) written=-1;
 #endif
@@ -237,6 +240,7 @@ static void change(Ui *ui, int row, int step)
     case COUNTER: ui->show_fps = !ui->show_fps; break;
     case DEBUG_INFO: ui->show_debug = !ui->show_debug; break;
     case LOGS: ui->anonymous_logs = !ui->anonymous_logs; break;
+    case NOTIFICATIONS: ui->notifications = !ui->notifications; break;
     case ANISOTROPY: {
         int limit=ui->max_anisotropy;
         if (limit<2) return;
@@ -256,6 +260,57 @@ static void change(Ui *ui, int row, int step)
     }
     ui->save_failed = !save_settings(ui);
     if (ui->save_failed && row==LOGS) ui->anonymous_logs=0;
+}
+
+enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
+enum { FONT_SIZE = 60, NOTE_SIZE = 20, NOTE_ROOM = ROW_W - 60, NOTE_ROWS = 10, NOTE_LINES = 160 };
+static int span_width(int size, const char *text, int length)
+{
+    int units = 0;
+    for (; length > 0; --length, ++text)
+        if (*text >= 32 && *text < 127) units += osk_glyphs[*text - 32].advance;
+    return units * size / FONT_SIZE;
+}
+
+/* Release notes wrapped at spaces. Drawing and scrolling use the same lines.
+ * Later lines of a list item are indented past its "- ". */
+typedef struct { const char *text; int length, indent; } NoteLine;
+static int wrap_notes(const char *s, NoteLine *lines)
+{
+    const int hang = span_width(NOTE_SIZE, "- ", 2);
+    int count = 0;
+    while (*s && count < NOTE_LINES) {
+        const char *end = s + strcspn(s, "\n");
+        const int item = s[0] == '-' && s[1] == ' ';
+        if (s == end) lines[count++] = (NoteLine){s, 0, 0};
+        for (int first = 1; s < end && count < NOTE_LINES; first = 0) {
+            const int indent = item && !first ? hang : 0;
+            int fit = 1, word = 0, left = (int)(end - s);
+            while (fit < left && span_width(NOTE_SIZE, s, fit + 1) <= NOTE_ROOM - indent) {
+                if (s[fit] == ' ') word = fit;
+                ++fit;
+            }
+            if (fit < left && s[fit] != ' ' && word) fit = word;
+            lines[count++] = (NoteLine){s, fit, indent};
+            s += fit;
+            while (s < end && *s == ' ') ++s;
+        }
+        s = *end ? end + 1 : end;
+    }
+    return count;
+}
+
+static int update_state(const Ui *ui)
+{
+    return ui->update ? ui->update->state : UPDATE_OFF;
+}
+
+static int last_scroll(const Ui *ui)
+{
+    NoteLine lines[NOTE_LINES];
+    if (update_state(ui) != UPDATE_AVAILABLE) return 0;
+    int count = wrap_notes(ui->update->notes, lines);
+    return count > NOTE_ROWS ? count - NOTE_ROWS : 0;
 }
 
 int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
@@ -289,6 +344,22 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
         }
         return 1;
     }
+    if (ui->updates_page) {
+        if (pressed & (PAD_CIRCLE | PAD_TOUCH)) ui->updates_page = 0;
+        else if (pressed & PAD_CROSS) {
+            ui->check_update = 1;
+            ui->scroll = 0;
+        } else if (buttons & (PAD_UP | PAD_DOWN)) {
+            int fresh = (pressed & (PAD_UP | PAD_DOWN)) != 0;
+            if (fresh || now_us >= ui->repeat_us) {
+                int last = last_scroll(ui);
+                ui->scroll += (buttons & PAD_UP) ? -1 : 1;
+                ui->scroll = ui->scroll < 0 ? 0 : ui->scroll > last ? last : ui->scroll;
+                ui->repeat_us = now_us + (fresh ? 380000 : 90000);
+            }
+        }
+        return 1;
+    }
     int row = rows[ui->tab][ui->row];
     if ((pressed & (PAD_CIRCLE | PAD_TOUCH)) || (row == CLOSE_MENU && (pressed & PAD_CROSS))) {
         ui->open = 0;
@@ -305,6 +376,9 @@ int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
         }
     } else if (row==ASSIGN && (pressed&PAD_CROSS)) {
         ui->listen=ui->wait_release=1;
+    } else if (row==UPDATES && (pressed&PAD_CROSS)) {
+        ui->updates_page=ui->check_update=1;
+        ui->scroll=0;
     } else if (row==RESTORE && (pressed&PAD_CROSS)) {
         memcpy(ui->tune.keys,default_keys,BIND_COUNT);
         ui->tune.swap_sticks=0;
@@ -390,13 +464,9 @@ void ui_text(uint32_t *pixels, int stride, int x, int y, int scale,
     }
 }
 
-enum { FONT_SIZE = 60 };
 int ui_label_width(int size, const char *text)
 {
-    int units = 0;
-    for (; *text; ++text)
-        if (*text >= 32 && *text < 127) units += osk_glyphs[*text - 32].advance;
-    return units * size / FONT_SIZE;
+    return span_width(size, text, (int)strlen(text));
 }
 
 // The standings and lap overlays draw the same glyphs at several sizes.
@@ -467,6 +537,13 @@ void ui_label(uint32_t *pixels, int stride, int x, int baseline, int size,
     label((Canvas){pixels, stride}, x, baseline, size, color, text);
 }
 
+/* The largest size up to the given one at which the text fits. */
+static int fit(int size, int room, const char *text)
+{
+    while (size > 8 && ui_label_width(size, text) > room) --size;
+    return size;
+}
+
 static void center(Canvas c, int x, int y, int size, uint32_t color, const char *text)
 {
     label(c, x - ui_label_width(size, text) / 2, y, size, color, text);
@@ -511,6 +588,17 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case COUNTER: return ui->show_fps ? "On" : "Off";
     case DEBUG_INFO: return ui->show_debug ? "On" : "Off";
     case LOGS: return ui->anonymous_logs ? "On" : "Off";
+    case NOTIFICATIONS: return ui->notifications ? "On" : "Off";
+    case UPDATES:
+        switch (update_state(ui)) {
+        case UPDATE_OFFLINE: return "Unavailable";
+        case UPDATE_CHECKING: return "Checking...";
+        case UPDATE_CURRENT: return "Up to date";
+        case UPDATE_AVAILABLE: snprintf(s,len,"%.12s available",ui->update->latest); return s;
+        case UPDATE_UNLISTED: return "No release yet";
+        case UPDATE_FAILED: return "Couldn't check";
+        default: return "Off";
+        }
     default: return "";
     }
 }
@@ -545,12 +633,96 @@ static void stick_meter(Canvas c,const Ui *ui,int x,int y)
     }
 }
 
+static void window(Canvas c, const char *title, const char *hint, uint32_t color)
+{
+    fill(c, LEFT, TOP, W, H, 0xff182050);
+    fill(c, LEFT + 4, TOP + 4, W - 8, 90, band);
+    fill(c, LEFT + 4, TOP + 94, W - 8, H - 98, 0xffd6d9e0);
+    label(c, X, TOP + 60, 32, white, title);
+    label(c, X + ROW_W - ui_label_width(17, hint), TOP + 59, 17, color, hint);
+}
+
+static void check_mark(Canvas c, int x, int y)
+{
+    for (int j = -46; j <= 46; ++j)
+        for (int i = -46; i <= 46; ++i) {
+            int d = i * i + j * j;
+            if (d <= 46 * 46) blend(c, x + i, y + j, 0xff26a65b, d < 45 * 45 ? 255 : 128);
+        }
+    for (int i = 0; i <= 16; ++i) fill(c, x - 24 + i, y - 4 + i, 8, 8, white);
+    for (int i = 0; i <= 30; ++i) fill(c, x - 8 + i, y + 12 - i, 8, 8, white);
+}
+
+static UiRect updates(Canvas c, const Ui *ui)
+{
+    static const uint32_t muted = 0xff6e727e;
+    const int state = update_state(ui);
+    char line[96];
+    window(c, "Updates", "You have version " GCF_REPORT_VERSION, 0xffbec8f0);
+    if (state == UPDATE_AVAILABLE) {
+        snprintf(line, sizeof line, "Version %s is available", ui->update->latest);
+        label(c, X, TOP + 146, 30, band, line);
+        label(c, X, TOP + 180, 19, ink, "Install the new version of this game to update. Your saves and settings stay.");
+        rounded(c, X, TOP + 202, ROW_W, 392, 12, 0xfff7f8fa);
+        label(c, X + 30, TOP + 240, 22, action, "What's new");
+        NoteLine lines[NOTE_LINES];
+        const int count = wrap_notes(ui->update->notes, lines);
+        const int last = count > NOTE_ROWS ? count - NOTE_ROWS : 0;
+        const int first = ui->scroll < last ? ui->scroll : last;
+        for (int i = first; i < count && i < first + NOTE_ROWS; ++i) {
+            char text[256];
+            snprintf(text, sizeof text, "%.*s", lines[i].length, lines[i].text);
+            label(c, X + 30 + lines[i].indent, TOP + 276 + 33 * (i - first), NOTE_SIZE, ink, text);
+        }
+        if (!count) label(c, X + 30, TOP + 276, NOTE_SIZE, muted, "No notes for this version.");
+        const char *more = first && first < last ? "More above and below" : first ? "More above" :
+                           last ? "More below" : "";
+        label(c, X + ROW_W - 30 - ui_label_width(17, more), TOP + 239, 17, muted, more);
+    } else {
+        const char *title = "Update checks are off", *detail = "Turn on Send anonymous logs to check for updates.";
+        switch (state) {
+        case UPDATE_OFFLINE:
+            title = "Update checks are unavailable";
+            detail = "This build has no network connection.";
+            break;
+        case UPDATE_CHECKING:
+            title = "Checking for updates...";
+            detail = "This takes a few seconds.";
+            break;
+        case UPDATE_CURRENT:
+            check_mark(c, WIDTH / 2, TOP + 270);
+            title = "You're up to date";
+            detail = "The game checks again every 30 minutes.";
+            break;
+        case UPDATE_UNLISTED:
+            title = "No release yet";
+            detail = "The update server has no release of this game.";
+            break;
+        case UPDATE_FAILED:
+            title = "Couldn't check for updates";
+            detail = "Check the network connection. The game tries again in two minutes.";
+            break;
+        }
+        center(c, WIDTH / 2, TOP + 370, 30, ink, title);
+        center(c, WIDTH / 2, TOP + 406, 20, muted, detail);
+    }
+    const int base = TOP + 638;
+    ps_icon(c, X + 16, base, 17, PS_X);
+    label(c, X + 41, base + 7, 20, ink, "Check again");
+    ps_icon(c, X + 216, base, 17, PS_CIRCLE);
+    label(c, X + 241, base + 7, 20, ink, "Back");
+    if (last_scroll(ui)) {
+        ps_icon(c, X + 340, base, 18, PS_DPAD);
+        label(c, X + 370, base + 7, 20, ink, "Scroll");
+    }
+    return (UiRect){LEFT, TOP, W, H};
+}
+
 static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
 {
-    enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
     static const char *const names[] = {
         "Display cap", "Render resolution", "Widescreen", "Frame interpolation", "Anti-aliasing", "Sharpness", "HD textures",
-        "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack",
+        "FPS counter", "Debug info", "Send anonymous logs", "Notifications", "Updates", "Upload texture pack",
         "Anisotropic filtering", "Brightness", "Contrast", "Saturation",
         "Master volume", "Left stick dead zone", "Stick sensitivity",
         "GameCube button", "Assigned button", "Swap sticks", "Right stick dead zone", "Trigger threshold", "Default layout"
@@ -563,12 +735,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
                      : textures || resolution ? "Restart the game to apply your changes"
                      : refresh ? "Restart to request 120 Hz output"
                      : "Changes save automatically";
-    fill(c, LEFT, TOP, W, H, 0xff182050);
-    fill(c, LEFT + 4, TOP + 4, W - 8, 90, band);
-    fill(c, LEFT + 4, TOP + 94, W - 8, H - 98, 0xffd6d9e0);
-    label(c, X, TOP + 60, 32, white, "Port settings");
-    label(c, X + ROW_W - ui_label_width(17, hint), TOP + 59, 17,
-          resolution || refresh || textures || ui->save_failed ? 0xffffd678 : 0xffbec8f0, hint);
+    window(c, "Port settings", hint,
+           resolution || refresh || textures || ui->save_failed ? 0xffffd678 : 0xffbec8f0);
 
     for (int i = 0; i < 2; ++i) {
         int kx = X + i * (ROW_W - 54);
@@ -598,7 +766,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             if (assigned>=8 && assigned<=11) ps_shoulder(c,vx+126,mid,physical[assigned]);
             else ps_icon(c,vx+126,mid,r,assigned);
         } else center(c, vx + 126, mid + 8, 23, ink, value_text(ui, row, value, sizeof value));
-        if (ui->row == i && row != UPLOAD && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
+        if (ui->row == i && row != UPLOAD && row!=UPDATES && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
             (row!=ANISOTROPY || ui->max_anisotropy>1)) {
             center(c, vx + 20, mid + 8, 23, ink, "<");
             center(c, vx + 232, mid + 8, 23, ink, ">");
@@ -648,6 +816,9 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         const char *help=selected==UPLOAD ? "Select to upload a texture ZIP. Restart to apply."
             : selected==COUNTER ? "Counts game and interpolated frames. Repeated frames are excluded."
             : selected==DEBUG_INFO ? "Displays frame rates, render size, audio level and connected controllers."
+            : selected==NOTIFICATIONS && !ui->anonymous_logs ? "Messages arrive with reports. Turn on Send anonymous logs to get them."
+            : selected==NOTIFICATIONS ? "Shows new versions and messages from the maintainer outside Online Play."
+            : selected==UPDATES ? "Select to check for a new version and read what changed."
             : selected!=LOGS ? "Return to the game."
             : ui->anonymous_logs ? "Shares performance data and periodic game screenshots. Off stops both."
             : "Reporting is off. No performance data or screenshots are sent.";
@@ -692,7 +863,7 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
     enum { EDGE=12, TOP=6, BAR=30 };
     UiPanels panels={0};
     Canvas c={pixels,stride};
-    if (ui->open) panels.rects[panels.count++]=menu(c,ui,stats);
+    if (ui->open) panels.rects[panels.count++]=ui->updates_page ? updates(c,ui) : menu(c,ui,stats);
 #ifdef MELEE_ONLINE
     else {
         ArenaView arena;
@@ -715,6 +886,15 @@ UiPanels ui_draw(const Ui *ui, uint32_t *pixels, int stride, const UiStats *stat
         if (box.w==WIDTH) return panels;
     }
 #endif
+    if (ui->notice[0]) {
+        UiRect r={360,48,1200,84};
+        panels.rects[panels.count++]=r;
+        fill(c,r.x,r.y,r.w,r.h,0xff182050);
+        fill(c,r.x+3,r.y+3,r.w-6,r.h-6,band);
+        fill(c,r.x+3,r.y+3,9,r.h-6,highlight);
+        label(c,r.x+32,r.y+30,fit(17,r.w-64,GCF_TITLE),0xffbec8f0,GCF_TITLE);
+        label(c,r.x+32,r.y+64,fit(28,r.w-64,ui->notice),white,ui->notice);
+    }
     if (ui->show_fps && stats->gx_fps+stats->generated_fps>0.f) {
         char fps[16];
         snprintf(fps,sizeof fps,"FPS %.1f",stats->gx_fps+stats->generated_fps);

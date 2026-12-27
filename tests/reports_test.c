@@ -29,10 +29,13 @@ static void no_ticket(void)
 
 static pthread_t display;
 static char id_path[128], log_path[128], install[33], session[33], previous[33];
-static atomic_uint ingests, images, cancelled;
-static atomic_int response;
+static atomic_uint ingests, images, cancelled, checks;
+static atomic_int response, release_code = 200;
 static _Atomic(const char *) controls;
+static _Atomic(const char *) release = "{\"ok\":true,\"update\":0,\"latest\":\"1.0.0\",\"notes\":\"\"}";
 enum { WAIT_FOR_CANCEL = -1 };
+static uint64_t check_due;
+static bool capture = true;
 
 /* The saved file supplies the installation ID and never changes. A session ID
  * lasts from reports_init to shutdown, and the file never holds it. */
@@ -66,7 +69,7 @@ int https_post(const char *host, unsigned port, const char *path, const char *ty
 {
     assert(!pthread_equal(display, pthread_self()));
     assert(!strcmp(host, REPORT_DEFAULT_SERVER) && port == 443 && cancel);
-    const int code = response;
+    int code = response;
     const char *body = controls;
     char expected[256];
     if (!strcmp(path, "/api/v1/ingest")) {
@@ -83,6 +86,13 @@ int https_post(const char *host, unsigned port, const char *path, const char *ty
         assert(strstr(data, "\"log\":\"boot=2 pc=0x80004000 fps=120 render=2160p pads=2\\n\"}"));
         if (!ingests) assert(strstr(data, "\"uptime\":5,"));
         ++ingests;
+    } else if (!strcmp(path, "/api/v1/release")) {
+        /* Only the title and its version. No IDs. */
+        assert(!strcmp(type, "application/json") && length == strlen(data));
+        assert(!strcmp(data, "{\"project\":\"" GCF_REPORT_PROJECT "\",\"version\":\"" GCF_REPORT_VERSION "\"}"));
+        if (code != WAIT_FOR_CANCEL) code = release_code;
+        body = release;
+        ++checks;
     } else {
         snprintf(expected, sizeof expected, "/api/v1/screenshot?project=" GCF_REPORT_PROJECT
                  "&install=%.32s&session=%.32s&width=480&height=270&format=rgb24", install, session);
@@ -103,7 +113,7 @@ int https_post(const char *host, unsigned port, const char *path, const char *ty
     return code;
 }
 
-static void at(uint64_t now) { tick(now, true, true, 2); }
+static void at(uint64_t now) { tick(now, true, capture, 2); }
 
 static void wait_count(atomic_uint *counter, unsigned n)
 {
@@ -115,7 +125,9 @@ static void settle(uint64_t now, unsigned reports, int status)
 {
     for (int i = 0; i < 3000; ++i) {
         at(now);
-        if (ingests == reports && reports_status() == status) return;
+        /* A first check still in flight would hold back the next screenshot. */
+        if (ingests == reports && reports_status() == status &&
+            (now < check_due || reports_update()->state != UPDATE_CHECKING)) return;
         usleep(1000);
     }
     fprintf(stderr, "At %llu us expected %u ingests and status %d, got %u and %d\n",
@@ -127,9 +139,10 @@ static void start(const char *config, int code)
 {
     launch();
     assert(reports_status() == REPORTS_OFF);
-    ingests = images = cancelled = 0;
+    ingests = images = cancelled = checks = 0;
     controls = config;
     response = code;
+    check_due = 20 * SEC;
     at(0);
     at(5 * SEC - 1);
     assert(!ingests && reports_status() == REPORTS_PENDING);
@@ -262,12 +275,127 @@ static void sessions(void)
     memcpy(before, session, sizeof before);
     tick(20 * SEC, false, true, 2);
     assert(reports_status() == REPORTS_OFF);
+    check_due = 41 * SEC;
     at(21 * SEC);
     settle(26 * SEC, 2, REPORTS_DELIVERED);
     assert(!strcmp(before, session));
     reports_shutdown();
     start("{}", 200);
     assert(strcmp(before, session));
+    reports_shutdown();
+}
+
+static void wait_update(uint64_t now, unsigned n, int state)
+{
+    for (int i = 0; i < 3000; ++i) {
+        at(now);
+        if (checks == n && reports_update()->state == state) return;
+        usleep(1000);
+    }
+    fprintf(stderr, "At %llu us expected %u checks and state %d, got %u and %d\n",
+            (unsigned long long)now, n, state, (unsigned)checks, reports_update()->state);
+    abort();
+}
+
+static void updates(void)
+{
+    const ReportUpdate *u = reports_update();
+    assert(u->state == UPDATE_OFF);
+    capture = false; /* An untaken screenshot would hold back the checks. */
+    start("{}", 200);
+    assert(!checks && u->state == UPDATE_CHECKING);
+    reports_check_update();
+    release = "{\"ok\": true, \"update\": 1, \"latest\": \"2.10.0\", \"notes\": \"- One \\\"two\\\"\\n- caf\\u00e9 \\\\ \\ttab\"}";
+    wait_update(10 * SEC, 1, UPDATE_AVAILABLE);
+    assert(!strcmp(u->latest, "2.10.0") && !strcmp(u->notes, "- One \"two\"\n- caf? \\  tab"));
+    /* Asking again too soon changes nothing. */
+    reports_check_update();
+    assert(u->state == UPDATE_AVAILABLE);
+    /* A background failure keeps the answer. One the player asked for shows. */
+    release_code = 0;
+    settle(1809 * SEC, 2, REPORTS_DELIVERED);
+    at(1810 * SEC);
+    wait_count(&checks, 2);
+    settle(1870 * SEC, 3, REPORTS_DELIVERED);
+    assert(u->state == UPDATE_AVAILABLE && checks == 2);
+    reports_check_update();
+    wait_update(1871 * SEC, 3, UPDATE_FAILED);
+    assert(reports_status() == REPORTS_DELIVERED);
+    /* A failure is retried after two minutes. */
+    release_code = 200;
+    release = "{\"ok\":true,\"update\":0,\"latest\":\"2.10.0\",\"notes\":\"\"}";
+    settle(1991 * SEC - 1, 4, REPORTS_DELIVERED);
+    assert(checks == 3);
+    wait_update(1991 * SEC, 4, UPDATE_CURRENT);
+    static const struct { int code; const char *body; int state; } bad[] = {
+        {503, "{\"error\": \"not checked yet\"}", UPDATE_UNLISTED},
+        {503, "<html>", UPDATE_FAILED},
+        {200, "{\"ok\":true,\"update\":1}", UPDATE_FAILED},
+        {200, "{\"latest\":\"3\",\"update\":\"1\"}", UPDATE_FAILED},
+        {400, "{\"error\":\"bad project\"}", UPDATE_FAILED},
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        const uint64_t now = (2002 + 11 * i) * SEC;
+        at(now);
+        release_code = bad[i].code;
+        release = bad[i].body;
+        reports_check_update();
+        wait_update(now, 5 + i, bad[i].state);
+    }
+    tick(2100 * SEC, false, true, 2);
+    assert(u->state == UPDATE_OFF);
+    reports_check_update();
+    assert(u->state == UPDATE_OFF);
+    reports_shutdown();
+    capture = true;
+    release_code = 200;
+    release = "{\"ok\":true,\"update\":0,\"latest\":\"1.0.0\",\"notes\":\"\"}";
+}
+
+static void notices_once(void)
+{
+    char text[128] = "";
+    const char *first = "{\"ok\": true, \"interval\": 5, \"notice_id\": 1001002003, \"notice\": \"Say \\\"hi\\\"\\nnow \\u2019\"}";
+    assert(!reports_notice(text, sizeof text));
+    start(first, 200);
+    /* It waits until the display takes it, then never repeats in this run. */
+    settle(10 * SEC, 2, REPORTS_DELIVERED);
+    assert(reports_notice(text, sizeof text) && !strcmp(text, "Say \"hi\" now ?"));
+    settle(15 * SEC, 3, REPORTS_DELIVERED);
+    assert(!reports_notice(text, sizeof text));
+    controls = "{\"interval\":5,\"notice_id\":7,\"notice\":\"Next\"}";
+    settle(20 * SEC, 4, REPORTS_DELIVERED);
+    assert(reports_notice(text, sizeof text) && !strcmp(text, "Next"));
+    controls = first;
+    settle(25 * SEC, 5, REPORTS_DELIVERED);
+    assert(!reports_notice(text, sizeof text));
+    /* A malformed notice is ignored and leaves the timing in charge. */
+    static const char *const bad[] = {
+        "{\"interval\":5,\"notice_id\":0,\"notice\":\"zero\"}", "{\"interval\":5,\"notice_id\":8}",
+        "{\"interval\":5,\"notice\":\"no id\"}", "{\"interval\":5,\"notice_id\":9,\"notice\":null}",
+        "{\"interval\":5,\"notice_id\":\"9\",\"notice\":\"text id\"}",
+        "{\"interval\":5,\"notice_id\":9,\"notice\":\"a\",\"notice\":\"b\"}",
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        controls = bad[i];
+        settle((30 + 5 * i) * SEC, 6 + i, REPORTS_DELIVERED);
+        assert(!reports_notice(text, sizeof text));
+    }
+    /* Text inside a notice cannot change the timing, and long text is cut. */
+    static char longest[600];
+    snprintf(longest, sizeof longest, "{\"interval\":5,\"notice_id\":11,\"notice\":\"\\\",\\\"interval\\\":900%0300d\"}", 0);
+    controls = longest;
+    settle(60 * SEC, 12, REPORTS_DELIVERED);
+    settle(65 * SEC, 13, REPORTS_DELIVERED);
+    assert(reports_notice(text, sizeof text) && strlen(text) == 127 && !strncmp(text, "\",\"interval\":9", 14));
+    /* Switching logs off drops a waiting notice. A relaunch shows it again. */
+    controls = "{\"interval\":5,\"notice_id\":12,\"notice\":\"Wait\"}";
+    settle(70 * SEC, 14, REPORTS_DELIVERED);
+    tick(71 * SEC, false, true, 2);
+    assert(!reports_notice(text, sizeof text));
+    reports_shutdown();
+    start(first, 200);
+    assert(reports_notice(text, sizeof text) && !strncmp(text, "Say", 3));
     reports_shutdown();
 }
 
@@ -365,6 +493,8 @@ int main(void)
     cadence();
     failures();
     sessions();
+    updates();
+    notices_once();
     console();
     cancellation();
     damaged_identity();
@@ -373,7 +503,7 @@ int main(void)
     reports_init(directory);
     tick(0, true, true, 2);
     tick(900 * SEC, true, true, 2);
-    assert(reports_status() == REPORTS_OFFLINE);
+    assert(reports_status() == REPORTS_OFFLINE && reports_update()->state == UPDATE_OFFLINE);
     no_ticket();
     reports_shutdown();
 #endif

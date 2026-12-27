@@ -15,7 +15,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static _Atomic int reports, shots;
+static _Atomic int reports, shots, checks;
 static uint32_t pixels[1920*1080];
 static const char *output;
 
@@ -28,8 +28,13 @@ int https_post(const char *host,unsigned port,const char *path,const char *type,
         assert(strstr(data,"\"project\":\"pulse-ps5\"") && strstr(data,"boot=2 pc=0x80004000"));
         assert(strstr(data,"render=480p pads=1") && strstr(data,"\"state\":\"in game\""));
         assert(!reports && !shots);
-        snprintf(reply,cap,"{\"ok\":true,\"shot_interval\":300,\"interval\":60,\"live\":1}");
+        snprintf(reply,cap,"{\"ok\":true,\"shot_interval\":300,\"interval\":60,\"live\":1,"
+                 "\"notice_id\":5,\"notice\":\"Hello from the collector\"}");
         ++reports;
+    } else if (!strcmp(path,"/api/v1/release")) {
+        assert(!strcmp(data,"{\"project\":\"pulse-ps5\",\"version\":\"1.0.0\"}"));
+        snprintf(reply,cap,"{\"ok\":true,\"update\":1,\"latest\":\"1.1.0\",\"notes\":\"- Test\"}");
+        ++checks;
     } else {
         assert(strstr(path,"/api/v1/screenshot?project=pulse-ps5&install=")==path);
         assert(strstr(path,"&width=480&height=270&format=rgb24"));
@@ -64,17 +69,27 @@ int main(int argc,char **argv)
     app_init(argv[1],argv[1],60);
     app_save_user(1);
     AppPad pads[4]={{0,128,128,128,128,0,0,1}};
-    uint64_t now=1000000;
-    while (!shots) {
+    uint64_t now=1000000,shown=0;
+    unsigned band=0,ends=0;
+    while (!shots || !ends || reports_update()->state!=UPDATE_AVAILABLE) {
         app_frame(pixels,1920,now,pads);
+        /* The notice covers the top for eight seconds. The screenshot taken
+         * meanwhile must not contain it. */
+        const uint32_t p=pixels[1920*60+500];
+        if (p==0xff263480u && !band) { band=1; shown=now; pixels[1920*60+500]=0; }
+        else if (band && !ends) {
+            if (p==0xff263480u) pixels[1920*60+500]=0;
+            else { ends=1; assert(now-shown>=7900000 && now-shown<=8100000); }
+        }
         assert(gl_display_swap(pixels)>=0);
         if (guest_presented()>=3) now+=16667;
         usleep(3000);
     }
     app_shutdown();
     gl_display_shutdown();
-    assert(reports==1 && shots==1);
-    puts("Pulse app -> game-only frame -> mock collector passed");
+    assert(reports==1 && shots==1 && checks==1 && reports_update()->state==UPDATE_OFF);
+    assert(!strcmp(reports_update()->latest,"1.1.0"));
+    puts("Pulse app -> notice, update check, game-only frame -> mock collector passed");
     fflush(NULL);
     _Exit(0);
 }

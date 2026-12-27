@@ -121,6 +121,8 @@ The title folder is `build/melee/setup/PPSA98994`. Check the ID is free
 before a first install. Setup accepts the matching ISO through the console's
 local web page. Runtime files are under `/data/gcf-ppsa98994/`. Hold the
 touchpad for one second for settings. See [reporting controls](docs/reporting.md).
+The **System** tab also has a
+**Notifications** switch and an **Updates** page.
 For offline measurements, set `anonymous_logs = 0` in `port-settings.ini`.
 
 ## Measurement

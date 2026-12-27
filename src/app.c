@@ -27,7 +27,7 @@ static struct {
     int32_t user;
     bool booted, block_input, pack_setup;
     uint32_t previous;
-    uint64_t mark;
+    uint64_t mark, notice_end;
     unsigned samples, last_vi, last_gx, last_mid, peak;
 #ifdef GCF_OPENGL
     unsigned ticket;
@@ -75,6 +75,7 @@ void app_init(const char *game_dir, const char *data_dir, unsigned hz)
         return;
     }
     strcpy(app.data,data_dir);
+    setup_discard_partial(app.data);
     reports_init(app.data);
     if (!path(app.log,sizeof app.log,data_dir,"boot.log") ||
         !path(app.ini,sizeof app.ini,data_dir,"port-settings.ini") ||
@@ -194,6 +195,11 @@ static void report_frame(uint64_t now)
     reports_tick(app.ui.anonymous_logs,allow,now,(unsigned)(app.stats.gx_fps+.5f),
                  (unsigned)app.stats.active_height,app.stats.pad_mask,GCF_ENTRY,state);
     app.ui.report_status=reports_status();
+    app.ui.update=reports_update();
+    if (app.ui.check_update) {
+        app.ui.check_update=0;
+        reports_check_update();
+    }
 #ifdef GCF_OPENGL
     if (app.ticket) {
         if (!allow || !reports_pending(app.ticket)) {
@@ -216,6 +222,23 @@ static void report_frame(uint64_t now)
         }
     }
 #endif
+}
+
+/* Notices sent from the dashboard, across the top for eight seconds. One that
+ * arrives while notifications are off waits until they are switched on, and
+ * one that arrives during Online Play waits until it ends. */
+static void show_notice(uint64_t now)
+{
+    Ui *u=&app.ui;
+    bool allow=u->notifications;
+#ifdef MELEE_ONLINE
+    allow=allow && !arena_active();
+#endif
+    if (!allow || now>=app.notice_end) u->notice[0]=0;
+    if (allow && !u->notice[0] && reports_notice(u->notice,sizeof u->notice)) {
+        app.notice_end=now+8000000;
+        record("Notice shown");
+    }
 }
 
 void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4])
@@ -278,6 +301,7 @@ void app_frame(uint32_t *dst, int stride, uint64_t now, const AppPad pads[4])
         sample_stats(pads,now);
         if (app.stage==RUNNING) {
             report_frame(now);
+            show_notice(now);
             UiPanels panels=ui_draw(&app.ui,dst,stride,&app.stats);
 #ifdef GCF_OPENGL
             for (int i=0;i<panels.count;i++) {

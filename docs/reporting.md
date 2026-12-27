@@ -13,6 +13,13 @@ Turning it off stops both and cancels pending work. Data already in transit may 
 
 Earlier builds had a separate **Share game screenshots** setting that started off. Its saved `game_screenshots` value is ignored, so an installation with logs on starts sending screenshots after updating.
 
+## Notifications and updates
+
+Both use the same server, so they work only while **Send anonymous logs** is on.
+
+- **Notifications** shows messages sent from the dashboard's **Notices** card, including its reminder to players on an older version. Each message covers the top of the screen for eight seconds, once per launch. It arrives with the next report. The setting is on by default, and a message received while it is off appears if it is switched on again during that launch. Screenshots never contain the message. During [Online Play](../online/README.md) messages wait until you leave it.
+- **Updates** shows whether a newer version is out and its release notes. The game checks 20 seconds after reporting starts and then every 30 minutes, or after two minutes if a check fails. Opening the page or pressing Cross on it checks right away, at most once every ten seconds. The check sends only the project key and the version. The game never downloads or installs anything.
+
 ## Data and timing
 
 - The first report is due five seconds after reporting starts. Later reports default to every 60 seconds. The dashboard can change that interval to 5–900 seconds.
@@ -20,13 +27,13 @@ Earlier builds had a separate **Share game screenshots** setting that started of
 - The renderer samples the game texture before compositing the port UI. It skips setup, the settings menu, error screens and [Online Play](../online/README.md). Each readback expires after two seconds. One worker handles network I/O and sends the top-down RGB24 image. The collector stores a PNG.
 - The console model is the part number of the processor, which tells a PS5, PS5 Slim and PS5 Pro apart. Every console of the same model and firmware sends the same values. A value the console does not provide is sent empty.
 - The report contains one line generated from the performance fields. It excludes arbitrary log files, save contents, PS5 account names, hardware serial numbers, audio and system UI. The network endpoint can see the source IP. The stable installation ID lets the dashboard link reports from this installation.
-- The PS5 client uses verified HTTPS to `logs.callmebrado.xyz`. It posts to `/api/v1/ingest` and `/api/v1/screenshot`. Redirects are ignored. The PS5 runtime uses Cloudflare DNS to resolve the host.
+- The PS5 client uses verified HTTPS to `logs.callmebrado.xyz`. It posts to `/api/v1/ingest`, `/api/v1/screenshot` and `/api/v1/release`. Redirects are ignored. The PS5 runtime uses Cloudflare DNS to resolve the host.
 
 ## Storage and controls
 
 `/data/gcf-<lowercase-title-id>/` holds the settings and two reporting files. These apply to the title installation across local users. Memory cards remain separate for each local PS5 user.
 
-- `port-settings.ini` stores `anonymous_logs`. Set it to `0` before launch to keep reporting off. An existing file without that key leaves reporting off. An invalid value fails closed.
+- `port-settings.ini` stores `anonymous_logs`. Set it to `0` before launch to keep reporting off. An existing file without that key leaves reporting off. An invalid value fails closed. The same file stores `notifications`, which stays on when missing.
 - `report-id.bin` holds the random 128-bit installation ID, which stays the same across relaunches, updates and changes to the reporting switch. Removing this file with the title closed starts a new history. A malformed identity stops delivery until repaired. The second half of the file is an unused random value kept for compatibility.
 - Every launch creates a new session ID in memory, so earlier sessions keep their own status, logs and screenshots on the dashboard. Switching reports off and on during a launch continues its session. Earlier builds reused one session, so each launch replaced the last.
 - `delivery.log` shows the last attempt. `Report HTTPS 200` or `Screenshot HTTPS 200` confirms acceptance. A zero status indicates transport failure. If the server returns 400, check the project key against the allowlist.
@@ -37,6 +44,8 @@ Earlier builds had a separate **Share game screenshots** setting that started of
 
 Add the new key to the collector's comma-separated `PROJECTS` allowlist alongside the existing entries and recreate only the logging service with its existing data volume. Pulse uses `pulse-ps5`. A local build does not administer Docker or register a project automatically.
 
+For the update check, publish releases on GitHub with tags such as `v1.0.2` that match the profile's `version`. Then add the title to the collector's comma-separated `GITHUB_REPOS` setting as `<project key>=<owner>/<repository>` and recreate the service in the same way. The collector reads the newest release without signing in, so the repository must be public. Until then the page says **No release yet**.
+
 ## Local verification
 
-Run `sh tests/check.sh` from the framework root in Linux or WSL. The suite checks the worker, saved choices, capture orientation and cancellation, and certificate validation. An integration test boots Pulse with the debug HUD on and routes its report and screenshot to a local mock. Test identities and frames stay under `build/`. The ordinary host builds have no reporting transport and the automated checks never post to Player Logs.
+Run `sh tests/check.sh` from the framework root in Linux or WSL. The suite checks the worker, notices, update answers, saved choices, capture orientation and cancellation, and certificate validation. An integration test boots Pulse with the debug HUD on and routes its report and screenshot to a local mock. Test identities and frames stay under `build/`. The ordinary host builds have no reporting transport and the automated checks never post to Player Logs.

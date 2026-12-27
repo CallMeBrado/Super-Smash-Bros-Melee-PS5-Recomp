@@ -2,6 +2,7 @@
 #pragma once
 #include "app.h"
 #include "picture.h"
+#include "reports.h"
 #include "tuning.h"
 
 typedef struct {
@@ -18,6 +19,10 @@ typedef struct {
     int max_anisotropy, stick_x, stick_y;
     Tuning tune;
     int binding, listen;
+    int notifications;
+    char notice[128];          /* shown while not empty */
+    const ReportUpdate *update; /* NULL until the app has one */
+    int updates_page, scroll, check_update;
 } Ui;
 
 typedef struct {
@@ -27,7 +32,7 @@ typedef struct {
 } UiStats;
 
 typedef struct { int x,y,w,h; } UiRect;
-typedef struct { UiRect rects[4]; int count,cutout; } UiPanels;
+typedef struct { UiRect rects[5]; int count,cutout; } UiPanels;
 
 #ifdef __cplusplus
 extern "C" {

@@ -11,7 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static unsigned frames, starts, stops, setups, packs;
+static unsigned frames, starts, stops, setups, packs, discards;
 #ifdef MELEE_WIDESCREEN
 enum { default_wide=1 };
 #else
@@ -27,6 +27,7 @@ int setup_valid_disc(const char *file)
 {
     return image_ready && strncmp(file,data_path,strlen(data_path))==0;
 }
+void setup_discard_partial(const char *path) { assert(!strcmp(path,data_path)); ++discards; }
 int setup_start(const char *path) { assert(!strcmp(path,data_path)); ++setups; return 1; }
 int setup_start_pack(const char *path) { assert(!strcmp(path,data_path)); ++packs; return 1; }
 void setup_poll(SetupStatus *out)
@@ -114,9 +115,9 @@ static void check_reports(const char *ini)
     assert(ui.anonymous_logs);
     ui.open=1;
     ui_press(&ui,L1);
-    // One reporting toggle. Close follows the texture upload directly.
-    for (int i=0;i<4;i++) ui_press(&ui,DOWN);
-    assert(ui.row==4);
+    // One reporting toggle, then notifications, textures, updates and Close.
+    for (int i=0;i<6;i++) ui_press(&ui,DOWN);
+    assert(ui.row==6);
     ui_press(&ui,DOWN);
     assert(ui.row==0);
     ui_press(&ui,DOWN); ui_press(&ui,DOWN);
@@ -171,6 +172,103 @@ static void check_reports(const char *ini)
     }
 }
 
+static unsigned painted(UiRect r)
+{
+    unsigned hash=2166136261u;
+    for (int y=r.y;y<r.y+r.h;y++) for (int x=r.x;x<r.x+r.w;x++) hash=(hash^screen[1920*y+x])*16777619u;
+    return hash;
+}
+
+static void check_notices(const char *ini)
+{
+    Ui ui,saved;
+    remove(ini);
+    ui_init(&ui,ini);
+    assert(ui.notifications);
+    ui.open=1;
+    ui.show_debug=1;
+    ui_press(&ui,L1);
+    for (int i=0;i<3;i++) ui_press(&ui,DOWN);
+    ui_press(&ui,X);
+    ui_init(&saved,ini);
+    assert(!ui.notifications && !saved.notifications && saved.anonymous_logs);
+    ui_press(&ui,LEFT);
+    ui_init(&saved,ini);
+    assert(ui.notifications && saved.notifications);
+    // Settings saved by an earlier build keep notifications on.
+    FILE *f=fopen(ini,"w");
+    assert(f && fputs("anonymous_logs=1\n",f)>=0 && !fclose(f));
+    ui_init(&saved,ini);
+    assert(saved.notifications);
+
+    // The band sits clear of the menu and counters, at any text length.
+    const UiStats stats={.gx_fps=60,.display_hz=60,.active_height=480};
+    memset(ui.notice,'W',sizeof ui.notice-1);
+    UiPanels out=ui_draw(&ui,screen,1920,&stats);
+    assert(out.count==4);
+    for (int i=0;i<4;i++) for (int j=0;j<i;j++) {
+        UiRect a=out.rects[i],b=out.rects[j];
+        assert(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y);
+    }
+    UiRect r=out.rects[1];
+    for (int y=r.y+3;y<r.y+r.h-3;y++)
+        for (int x=r.x+r.w-30;x<r.x+r.w-3;x++) assert(screen[1920*y+x]==screen[1920*(r.y+3)+x]);
+    ui.notice[0]=0;
+    assert(ui_draw(&ui,screen,1920,&stats).count==3);
+}
+
+static void check_updates(void)
+{
+    static ReportUpdate update;
+    const UiStats stats={0};
+    Ui ui;
+    ui_init(&ui,NULL);
+    ui.open=1;
+    ui.show_fps=0;
+    ui.update=&update;
+    ui_press(&ui,L1);
+    for (int i=0;i<5;i++) ui_press(&ui,DOWN);
+    ui_press(&ui,X);
+    assert(ui.updates_page && ui.check_update);
+    ui.check_update=0;
+    strcpy(update.latest,"1.2.3");
+    unsigned seen[UPDATE_FAILED+1];
+    for (int s=0;s<=UPDATE_FAILED;s++) {
+        update.state=s;
+        UiPanels out=ui_draw(&ui,screen,1920,&stats);
+        assert(out.count==1);
+        seen[s]=painted(out.rects[0]);
+        for (int i=0;i<s;i++) assert(seen[i]!=seen[s]);
+    }
+    // Long notes scroll to the end and stop. Every line stays in the box.
+    update.state=UPDATE_AVAILABLE;
+    size_t n=0;
+    for (int i=0;i<30;i++) n+=(size_t)snprintf(update.notes+n,sizeof update.notes-n,
+        "- Item %d fixes a longer problem that needs more than a single line to describe in full\n",i);
+    memset(update.notes+n,'W',sizeof update.notes-n-1);
+    unsigned page=painted(ui_draw(&ui,screen,1920,&stats).rects[0]);
+    for (int i=0;i<200;i++) {
+        int before=ui.scroll;
+        ui_press(&ui,DOWN);
+        UiRect r=ui_draw(&ui,screen,1920,&stats).rects[0];
+        for (int y=r.y+250;y<r.y+590;y++)
+            for (int x=r.x+r.w-62;x<r.x+r.w-40;x++) assert(screen[1920*y+x]==0xfff7f8fa);
+        unsigned next=painted(r);
+        assert((ui.scroll!=before)==(next!=page));
+        page=next;
+    }
+    assert(ui.scroll>30 && ui.scroll<150);
+    int last=ui.scroll;
+    ui_press(&ui,UP);
+    assert(ui.scroll==last-1 && !ui.check_update);
+    ui_press(&ui,X);
+    assert(ui.check_update && !ui.scroll && ui.updates_page);
+    ui_press(&ui,BACK);
+    assert(ui.open && !ui.updates_page && ui.row==5);
+    ui_press(&ui,BACK);
+    assert(!ui.open);
+}
+
 int main(void)
 {
     // A separate directory avoids touching a user's real settings.
@@ -180,7 +278,7 @@ int main(void)
     app_init("empty",data_path,60);
     app_save_user(10);
     frame(0);
-    assert(app_launch_ready() && setups==1 && !starts && screen[0]==1);
+    assert(app_launch_ready() && setups==1 && !starts && screen[0]==1 && discards==1);
     image_ready=1;
     frame(X);
     assert(!app_launch_ready() && starts==1 && !inputs[0].buttons);
@@ -190,7 +288,7 @@ int main(void)
     app_save_user(12);
     frame(TOUCH); frame(TOUCH); frame(TOUCH); frame(0);
     assert(!inputs[0].buttons && inputs[1].buttons==X);
-    press(L1); press(DOWN); press(DOWN); press(DOWN); press(X);
+    press(L1); press(DOWN); press(DOWN); press(DOWN); press(DOWN); press(X);
     assert(packs==1 && screen[0]==2);
     pack_ready=1;
     press(BACK); press(BACK);
@@ -285,6 +383,8 @@ int main(void)
         ui_press(&ui,R1);
     }
     check_reports(ini);
+    check_notices(ini);
+    check_updates();
     assert(remove(ini)==0 && remove(log)==0 && rmdir(data_path)==0);
-    puts("Setup, splash, user handoff, input capture, texture install, remapping, reporting and HUD passed");
+    puts("Setup, splash, user handoff, input capture, texture install, remapping, reporting, notices, updates and HUD passed");
 }
