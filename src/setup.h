@@ -20,6 +20,8 @@ extern "C" {
 #endif
 
 int setup_valid_disc(const char *file);
+/* Reclaim an upload cut off by closing the game. Call before any session. */
+void setup_discard_partial(const char *data_dir);
 /* One setup session, controlled from the main thread. Returns 1 on success.
  * Poll for status or the reason for a startup failure. Stop before boot. */
 int setup_start(const char *data_dir);

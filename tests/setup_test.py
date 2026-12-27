@@ -76,6 +76,10 @@ def build(directory, data, config, server=False):
     files = ["src/disc.c"]
     if server:
         files.extend(["src/setup.c", "src/setup_view.c", "src/ui.c", "src/texpack.c", "src/texpng.c"])
+        syncs = directory / "syncs.c"
+        syncs.write_text("unsigned test_syncs;\nint __real_fsync(int fd);\nint __wrap_fsync(int fd);\n"
+                         "int __wrap_fsync(int fd) { ++test_syncs; return __real_fsync(fd); }\n")
+        files.extend([str(syncs), "-Wl,--wrap=fsync"])
     library = directory / f"probe-{len(data)}.so"
     subprocess.run([os.environ.get("CC", "clang"), "-std=gnu11", "-O2", "-pthread",
                     "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
@@ -86,6 +90,8 @@ def build(directory, data, config, server=False):
     if server:
         lib.setup_start.argtypes = lib.setup_start_pack.argtypes = [c.c_char_p]
         lib.setup_poll.argtypes = [c.POINTER(Status)]
+        lib.setup_discard_partial.argtypes = [c.c_char_p]
+        lib.setup_discard_partial.restype = None
         lib.setup_poll.restype = lib.setup_stop.restype = lib.setup_draw.restype = None
         lib.setup_draw.argtypes = [c.POINTER(c.c_uint32), c.c_int, c.POINTER(Status)]
     return lib
@@ -183,6 +189,10 @@ def check_uploads(server, folder, disc):
         assert request("POST", "/check?key=" + key)[0] == 200
         assert request("PUT", "/iso?key=bad", b"wrong PIN")[0] == 403
         assert request("PUT", "/pack?key=bad", b"wrong PIN")[0] == 403
+        # The answer to a refused upload must survive the bytes still arriving.
+        body = bytes(8 << 20)
+        for _ in range(3):
+            assert request("PUT", "/iso?key=bad", body)[0] == 403
         dest = "/pack?key=" + key
         assert request("PUT", dest, b"", 1459978241)[0] == 413
         assert request("PUT", dest, b"not a ZIP")[0] == 422
@@ -213,9 +223,18 @@ def check_uploads(server, folder, disc):
             assert time.monotonic() - before < 2
         assert not part.exists() and image.read_bytes() == b"old incomplete file"
 
+        # Closing the game during an upload can leave partial files.
+        part.write_bytes(b"cut off")
+        temp.write_bytes(b"cut off")
+        server.setup_discard_partial(bytes(folder))
+        assert not part.exists() and not temp.exists()
+        assert image.read_bytes() == b"old incomplete file" and textures.read_bytes() == red
+
         address, key = start()
+        synced = c.c_uint.in_dll(server, "test_syncs").value
         assert request("PUT", "/iso?key=" + key, disc)[0] == 200
         finish()
+        assert c.c_uint.in_dll(server, "test_syncs").value == synced + 1
         assert image.read_bytes() == disc and not part.exists()
         assert server.setup_start(bytes(folder)) and poll().complete and not poll().port
         server.setup_stop()

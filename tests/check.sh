@@ -21,4 +21,6 @@ clang++ -std=c++20 $flags tests/save_test.cpp build/pulse/host/guest.a -Wl,--gc-
 "$tmp/saves"
 sh tests/check_reports.sh
 sh tests/gl_render.sh
+clang++ -std=c++20 $flags -I$rt/gx -I$rt/gx/glad/include tests/hd_retry_test.cpp build/gl-check/gl.o -o "$tmp/hd"
+"$tmp/hd"
 echo "GameCube PS5 framework host checks passed"

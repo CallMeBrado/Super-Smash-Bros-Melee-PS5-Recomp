@@ -293,6 +293,9 @@ static bool upload(int fd, const Request *r, char *buffer, const Destination *ds
         update(NULL, written, r->size);
         n = 0;
     }
+    /* The launch check reads little of the disc. Store all of it before the
+     * rename, so a power cut cannot leave gaps in an accepted file. */
+    if (!error && written == r->size && (fflush(file) || fsync(fileno(file)))) error = true;
     if (fclose(file) || error)
         return reject(fd, dst, "507 Insufficient Storage", "Write failed. Check free space and retry.");
     if (written != r->size || server.stop)
@@ -352,6 +355,15 @@ static bool handle(int fd, char *buffer)
     return false;
 }
 
+/* Closing with unread upload bytes resets the connection, and the browser can
+ * lose the reply. Finish sending, then discard what is still on its way. */
+static void finish(int fd, char *buffer)
+{
+    if (shutdown(fd, SHUT_WR)) return;
+    uint64_t end = milliseconds() + 2000;
+    while (transfer(fd, buffer, BLOCK, false, end) > 0) {}
+}
+
 static void *serve(void *unused)
 {
     (void)unused;
@@ -377,10 +389,11 @@ static void *serve(void *unused)
         // Use socket timeouts on accepted connections too. PS5 can deny
         // F_GETFL and F_SETFL even when accept() succeeds.
         struct timeval wait = { .tv_usec = 150000 };
-        bool ready = local_peer(peer.sin_addr.s_addr) &&
-                     !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait) &&
-                     !setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait) &&
-                     handle(fd,buffer);
+        bool usable = local_peer(peer.sin_addr.s_addr) &&
+                      !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait) &&
+                      !setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait);
+        bool ready = usable && handle(fd,buffer);
+        if (usable && !ready) finish(fd,buffer);
         close(fd);
         if (ready) break;
     }
@@ -395,6 +408,13 @@ static bool destination(Destination *dst, const char *dir, const char *name)
     if (len <= 0 || len >= (int)sizeof dst->part) return false;
     snprintf(dst->path, sizeof dst->path, "%s/%s", dir, name);
     return true;
+}
+
+void setup_discard_partial(const char *data_dir)
+{
+    Destination file;
+    if (destination(&file, data_dir, "game.iso")) remove(file.part);
+    if (destination(&file, data_dir, "textures.zip")) remove(file.part);
 }
 
 static int start(const char *data_dir, bool pack_only)
