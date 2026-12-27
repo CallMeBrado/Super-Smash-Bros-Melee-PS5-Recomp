@@ -7,7 +7,7 @@ import struct
 import zipfile
 import zlib
 
-from tools import game, secure_transport
+from tools import game, launch_art, secure_transport
 
 
 def icon():
@@ -63,17 +63,25 @@ def notices(transport=True):
     return files
 
 
-def publish(slug, cfg, signed, libc):
-    root, archive = paths(slug, cfg)
+def artwork(slug):
     custom = Path('.local/inputs')/slug/'icon0.png'
     art = custom.read_bytes() if custom.exists() else icon()
     game.require(art.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'+struct.pack('>II',512,512)),
                  'icon0.png must be a 512 x 512 PNG')
+    return {'sce_sys/icon0.png': art, **launch_art.members(slug)}
+
+
+def publish(slug, cfg, signed, libc):
+    root, archive = paths(slug, cfg)
     members = {'eboot.bin': signed.read_bytes(), 'sce_module/libc.prx':libc.read_bytes(),
-               'sce_sys/param.json':metadata(cfg).encode(), 'sce_sys/icon0.png':art}
+               'sce_sys/param.json':metadata(cfg).encode(), **artwork(slug)}
     members.update({'licenses/'+key:p.read_bytes() for key,p in notices().items()})
     for key, data in members.items():
         game.write(root/key, data)
+    # A folder install and the ZIP must agree after a rebuild without art.
+    for key in launch_art.BACKDROPS:
+        if key not in members:
+            (root/key).unlink(missing_ok=True)
     archive.parent.mkdir(exist_ok=True)
     tmp = archive.with_suffix('.zip.part')
     with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=5) as z:
@@ -92,7 +100,8 @@ def verify(slug, cfg, candidate=None):
     if candidate is None:
         digest = archive.with_suffix('.zip.sha256').read_text().split()[0]
         game.require(digest == hashlib.sha256(archive.read_bytes()).hexdigest(), 'ZIP checksum mismatch')
-    allowed = {'eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png'}
+    art = artwork(slug)
+    allowed = {'eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', *art}
     allowed.update('licenses/'+key for key in notices())
     with zipfile.ZipFile(candidate or archive) as z:
         game.require(sorted(z.namelist()) == sorted(f'{root.name}/{key}' for key in allowed),
@@ -100,5 +109,7 @@ def verify(slug, cfg, candidate=None):
         for key in allowed:
             data = z.read(f'{root.name}/{key}')
             game.require(data and data == (root/key).read_bytes(), f'Package differs from build: {key}')
+            if key in art:
+                game.require(data == art[key], f'Stale PS5 artwork: {key}')
         game.require(z.read(root.name+'/sce_sys/param.json') == metadata(cfg).encode(), 'Stale game profile')
     print(f'{root.name}: verified {len(allowed)} packaged files')

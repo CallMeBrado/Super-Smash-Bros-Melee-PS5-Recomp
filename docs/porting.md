@@ -22,7 +22,22 @@ Before a network test, add the generated `report_project` key to the collector a
 | `.local/inputs/my-game/symbols.txt` | Required DTK map with addresses and nonzero function sizes, including the executable entry point |
 | `.local/inputs/my-game/recomp/` | Optional steering tables for this exact executable |
 | `.local/inputs/my-game/icon0.png` | Optional 512 × 512 PS5 icon. A geometric icon is generated otherwise |
+| `.local/inputs/my-game/launch.dds` | Optional 3840 × 2160 BC7 texture for the PS5 launch splash |
 | `.local/inputs/my-game/shader_keys.bin` | Optional shader keys for the pinned GX renderer |
+
+To prepare launch artwork, use FFmpeg to produce one 3840 × 2160
+RGBA8 frame. This example keeps a 16:9 source intact. Fit narrower
+artwork to a 16:9 canvas first to preserve its proportions.
+
+```powershell
+ffmpeg -i splash.png -vf "scale=3840:2160:flags=lanczos" -frames:v 1 -pix_fmt rgba -f rawvideo .local/launch.rgba
+python -B -m tools.launch_art my-game .local/launch.rgba
+```
+
+The conversion uses `etcpak` (tested with 0.9.15). Future builds read
+the local `launch.dds` directly and install matching `sce_sys/pic0.dds`
+and `sce_sys/pic1.dds`. Keep the art files local. A fresh checkout
+uses the default icon and omits the custom splash until they are supplied.
 
 [Pulse's symbol map](../games/pulse/symbols.txt) demonstrates the format. A full game generally needs thousands of entries and more analysis. Steering files supported by the pinned recompiler include `names.txt`, `hle.txt`, `special_calls.txt`, `patches.txt`, `idle.txt` and `steps.txt`. Supply them only when applicable. Recheck all addresses after changing revisions.
 
