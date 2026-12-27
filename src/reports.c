@@ -12,18 +12,20 @@ const ReportUpdate *reports_update(void) { return &update; }
 #include "https_post.h"
 #include "reports/control.h"
 #include "reports/identity.h"
+#include "reports/jpeg.h"
 #include "reports/wire.h"
 #include <pthread.h>
 #include <stdatomic.h>
 
 #define SECOND UINT64_C(1000000)
-enum Kind { IDLE, REPORT, SCREENSHOT, RELEASE };
+enum Kind { IDLE, REPORT, SCREENSHOT, RELEASE, POLL, LIVE_FRAME };
+enum { POLL_SECONDS = 5, LIVE_REPORT_SECONDS = 3, LIVE_HOLD_SECONDS = 20 };
 static char identity[544], delivery[544];
-static unsigned char pixels[REPORT_WIDTH * REPORT_HEIGHT * 3];
+static unsigned char pixels[REPORT_LIVE_WIDTH * REPORT_LIVE_HEIGHT * 3];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static pthread_t thread;
-static bool started, queued, closing;
+static bool started, queued, closing, hang_up;
 static _Atomic bool busy, cancel;
 
 /* The display thread prepares the sample or the RGB buffer. After enqueue
@@ -32,8 +34,10 @@ static struct {
     enum Kind kind;
     ReportSample sample;
     uint64_t at;
-    bool ok, configured;
+    int width, height;
+    bool keep, ok, configured, watched;
     ReportControl cfg;
+    ReportLive live;
     ReportNotice notice;
     ReportUpdate update;
 } job;
@@ -41,8 +45,11 @@ static struct {
 static struct Schedule {
     bool accepted, shots, taken;
     uint64_t now, start, next_report, next_shot, last_shot, expires,
-             next_update, last_update;
+             next_update, last_update, last_report, next_poll, next_live, live_until;
     unsigned report_seconds, shot_seconds, ticket;
+    ReportLive live;
+    enum Kind picture;
+    int width, height;
 } schedule;
 static unsigned sequence;
 
@@ -95,14 +102,26 @@ static void read_release(int code, const char *reply)
     if (code==200 && u->latest[0]) u->state=newer ? UPDATE_AVAILABLE : UPDATE_CURRENT;
 }
 
+/* A picture path with the IDs of the accepted report. */
+static bool picture_path(char *path, size_t size, const char *step, const char *format)
+{
+    char ids[64];
+    report_ids(ids,tokens);
+    int n=snprintf(path,size,"/api/v1/%s?project=" GCF_REPORT_PROJECT
+                   "&install=%.32s&session=%.32s&width=%d&height=%d&format=%s",
+                   step,ids,ids+32,job.width,job.height,format);
+    return n>0 && (size_t)n<size;
+}
+
 static void post(void)
 {
+    static unsigned char jpeg[sizeof pixels/2];
     static char reply[8192]; /* release notes can fill several KiB */
     char body[768], path[256];
     const char *type;
     const void *data;
     size_t size;
-    job.ok=job.configured=false;
+    job.ok=job.configured=job.watched=false;
     job.notice.id=0;
     reply[0]=0;
     if (job.kind==RELEASE) {
@@ -121,26 +140,36 @@ static void post(void)
         type="application/json";
         data=body;
         size=report_json(body,sizeof body,job.sample,tokens,&console);
-    } else {
+    } else if (job.kind==POLL) {
         char ids[64];
         report_ids(ids,tokens);
-        int n=snprintf(path,sizeof path,"/api/v1/screenshot?project=" GCF_REPORT_PROJECT
-                       "&install=%.32s&session=%.32s&width=%d&height=%d&format=rgb24",
-                       ids,ids+32,REPORT_WIDTH,REPORT_HEIGHT);
-        if (n<=0 || n>=(int)sizeof path) return;
+        strcpy(path,"/api/v1/poll");
+        type="application/json";
+        data=body;
+        size=(size_t)snprintf(body,sizeof body,"{\"project\":\"" GCF_REPORT_PROJECT
+                              "\",\"install\":\"%.32s\",\"session\":\"%.32s\"}",ids,ids+32);
+    } else if (job.kind==LIVE_FRAME) {
+        if (!picture_path(path,sizeof path,"live","jpeg")) return;
+        type="image/jpeg";
+        data=jpeg;
+        size=report_jpeg(pixels,(uint32_t)job.width,(uint32_t)job.height,55,jpeg,sizeof jpeg);
+    } else {
+        if (!picture_path(path,sizeof path,"screenshot","rgb24")) return;
         type="application/octet-stream";
         data=pixels;
-        size=sizeof pixels;
+        size=(size_t)job.width*(size_t)job.height*3;
     }
     if (!size || cancel) return;
-    int code=https_post(REPORT_DEFAULT_SERVER,443,path,type,data,size,reply,sizeof reply,&cancel);
+    int code=(job.keep ? https_post_keep : https_post)
+        (REPORT_DEFAULT_SERVER,443,path,type,data,size,reply,sizeof reply,&cancel);
     if (cancel) return;
-    result(job.kind==REPORT ? "Report HTTPS" : "Screenshot HTTPS",code);
+    if (job.kind==REPORT || job.kind==SCREENSHOT)
+        result(job.kind==REPORT ? "Report HTTPS" : "Screenshot HTTPS",code);
     job.ok=code>=200 && code<300;
-    if (job.ok && job.kind==REPORT) {
-        job.configured=report_controls(&job.cfg,reply);
-        report_notice(&job.notice,reply);
-    }
+    if (!job.ok || job.kind==SCREENSHOT) return;
+    job.watched=report_live(&job.live,reply);
+    if (job.kind==REPORT) job.configured=report_controls(&job.cfg,reply);
+    if (job.kind!=LIVE_FRAME) report_notice(&job.notice,reply);
 }
 
 static void *worker(void *unused)
@@ -148,11 +177,13 @@ static void *worker(void *unused)
     (void)unused;
     for (;;) {
         pthread_mutex_lock(&lock);
-        while (!queued && !closing) pthread_cond_wait(&wake,&lock);
-        bool stop=closing;
-        queued=false;
+        while (!queued && !closing && !hang_up) pthread_cond_wait(&wake,&lock);
+        bool stop=closing,work=queued,drop=hang_up;
+        queued=hang_up=false;
         pthread_mutex_unlock(&lock);
+        if (stop || drop) https_close();
         if (stop) break;
+        if (!work) continue;
         if (!cancel) post();
         busy=false;
     }
@@ -171,6 +202,9 @@ static void enqueue(enum Kind kind)
     }
     job.kind=kind;
     job.at=schedule.now;
+    /* Checks and live pictures share one connection. A handshake for each
+     * would cost more than the request. */
+    job.keep=kind==POLL || kind==LIVE_FRAME || (kind==REPORT && schedule.now<schedule.live_until);
     if (kind==REPORT) status=REPORTS_PENDING;
     cancel=false;
     busy=true;
@@ -188,6 +222,17 @@ static void receive_notice(void)
     notices.next=job.notice;
 }
 
+/* Every reply says whether the maintainer is still watching. Stop on the first
+ * that does not, and after a while without any reply. */
+static void receive_live(void)
+{
+    if (job.kind==POLL && !job.ok) schedule.next_poll=schedule.now+30*SECOND;
+    if (!job.ok) return;
+    schedule.live_until=job.watched ? job.at+LIVE_HOLD_SECONDS*SECOND : 0;
+    if (job.watched) schedule.live=job.live;
+    if (job.kind!=POLL) schedule.next_poll=schedule.now+POLL_SECONDS*SECOND;
+}
+
 static void complete(void)
 {
     if (cancel) return;
@@ -196,6 +241,12 @@ static void complete(void)
         if (failed) schedule.next_update=schedule.now+120*SECOND;
         /* A background check that fails keeps the last good answer. */
         if (!failed || update.state==UPDATE_CHECKING) update=job.update;
+        return;
+    }
+    if (job.kind!=SCREENSHOT) receive_live();
+    if (job.kind==LIVE_FRAME) return;
+    if (job.kind==POLL) {
+        if (job.ok) receive_notice();
         return;
     }
     status=job.ok ? REPORTS_DELIVERED : REPORTS_FAILED;
@@ -222,6 +273,22 @@ static void disable(void)
     status=REPORTS_OFF;
     update.state=UPDATE_OFF;
     notices.next.id=0;
+    if (!started) return;
+    pthread_mutex_lock(&lock);
+    hang_up=true;
+    pthread_cond_signal(&wake);
+    pthread_mutex_unlock(&lock);
+}
+
+static void offer_picture(enum Kind kind, int width, int height)
+{
+    schedule.picture=kind;
+    schedule.width=width;
+    schedule.height=height;
+    schedule.expires=schedule.now+2*SECOND;
+    schedule.taken=false;
+    if (!++sequence) ++sequence;
+    schedule.ticket=sequence;
 }
 
 void reports_check_update(void)
@@ -260,7 +327,7 @@ void reports_shutdown(void)
         pthread_cond_signal(&wake);
         pthread_mutex_unlock(&lock);
         pthread_join(thread,NULL);
-        started=closing=queued=identified=false;
+        started=closing=queued=hang_up=identified=false;
         busy=false;
     }
     job.kind=IDLE;
@@ -289,7 +356,8 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
     schedule.shots=shots && boot_status==2;
     if (!schedule.shots) {
         schedule.ticket=0;
-        if (job.kind==SCREENSHOT) cancel=true;
+        schedule.live_until=0;
+        if (job.kind==SCREENSHOT || job.kind==LIVE_FRAME) cancel=true;
     }
     if (schedule.ticket && now>=schedule.expires) schedule.ticket=0;
     if (busy || schedule.ticket) return;
@@ -297,7 +365,9 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
         complete();
         job.kind=IDLE;
     }
-    if (now>=schedule.next_report) {
+    const bool live=now<schedule.live_until;
+    if (now>=schedule.next_report || (live && now>=schedule.last_report+LIVE_REPORT_SECONDS*SECOND)) {
+        schedule.last_report=now;
         schedule.next_report=now+schedule.report_seconds*SECOND;
         job.sample=(ReportSample){(unsigned)((now-schedule.start)/SECOND),fps,height,pad_mask,pc,boot_status};
         enqueue(REPORT);
@@ -309,21 +379,29 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
         enqueue(RELEASE);
         return;
     }
-    if (!schedule.shots || !schedule.accepted || !schedule.shot_seconds || now<schedule.next_shot)
-        return;
-    schedule.last_shot=now;
-    schedule.next_shot=now+schedule.shot_seconds*SECOND;
-    schedule.expires=now+2*SECOND;
-    schedule.taken=false;
-    if (!++sequence) ++sequence;
-    schedule.ticket=sequence;
+    if (!schedule.shots || !schedule.accepted) return;
+    if (schedule.shot_seconds && now>=schedule.next_shot) {
+        schedule.last_shot=now;
+        schedule.next_shot=now+schedule.shot_seconds*SECOND;
+        offer_picture(SCREENSHOT,REPORT_WIDTH,REPORT_HEIGHT);
+    } else if (live && now>=schedule.next_live) {
+        const bool large=schedule.live.height>=REPORT_LIVE_HEIGHT;
+        schedule.next_live=now+SECOND/(uint64_t)schedule.live.fps;
+        offer_picture(LIVE_FRAME,large ? REPORT_LIVE_WIDTH : REPORT_WIDTH,
+                      large ? REPORT_LIVE_HEIGHT : REPORT_HEIGHT);
+    } else if (!live && now>=schedule.next_poll) {
+        schedule.next_poll=now+POLL_SECONDS*SECOND;
+        enqueue(POLL);
+    }
 }
 
-unsigned reports_want_frame(unsigned char **rgb)
+unsigned reports_want_frame(unsigned char **rgb, int *width, int *height)
 {
     if (!rgb || !schedule.ticket || schedule.taken) return 0;
     schedule.taken=true;
     *rgb=pixels;
+    *width=schedule.width;
+    *height=schedule.height;
     return schedule.ticket;
 }
 
@@ -336,7 +414,10 @@ void reports_finish_frame(unsigned ticket,bool success)
 {
     if (!reports_pending(ticket)) return;
     schedule.ticket=0;
-    if (success) enqueue(SCREENSHOT);
+    if (!success) return;
+    job.width=schedule.width;
+    job.height=schedule.height;
+    enqueue(schedule.picture);
 }
 
 #else
@@ -350,7 +431,11 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
 }
 void reports_check_update(void) {}
 bool reports_notice(char *out, size_t size) { (void)out; (void)size; return false; }
-unsigned reports_want_frame(unsigned char **rgb) { (void)rgb; return 0; }
+unsigned reports_want_frame(unsigned char **rgb, int *width, int *height)
+{
+    (void)rgb; (void)width; (void)height;
+    return 0;
+}
 bool reports_pending(unsigned ticket) { (void)ticket; return false; }
 void reports_finish_frame(unsigned ticket,bool success) { (void)ticket; (void)success; }
 void reports_shutdown(void) { status=REPORTS_OFF; update.state=UPDATE_OFF; }

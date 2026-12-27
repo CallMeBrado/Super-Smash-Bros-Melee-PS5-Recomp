@@ -8,16 +8,28 @@ The PS5 build uses the [Player Logs dashboard](https://logs.callmebrado.xyz/) an
 | --- | --- |
 | Performance reports | Boot status, game FPS, render height, connected pad count, DOL entry address, elapsed seconds, title key, version, platform, console model, system software version and random installation/session IDs |
 | Game screenshots | A 480×270 image of the rendered game. Text and names drawn by the game can appear |
+| Live View | Live pictures of the game, only while the maintainer is watching this session |
 
-Turning it off stops both and cancels pending work. Data already in transit may have reached the server. The game does not expose a remote capture command or Live View.
+Turning it off stops everything and cancels pending work. Data already in transit may have reached the server.
 
 Earlier builds had a separate **Share game screenshots** setting that started off. Its saved `game_screenshots` value is ignored, so an installation with logs on starts sending screenshots after updating.
+
+## Live View
+
+While the maintainer watches a session on the dashboard, the game also sends live pictures of itself. Nothing on the console shows that someone is watching.
+
+- Live View follows **Send anonymous logs**, so switching that off stops it at once. It is also off for each project on the dashboard until the maintainer ticks **Game reporting > Live view**.
+- The game asks `/api/v1/poll` every five seconds whether someone is watching, with the project key and the two random IDs. The answer can also carry a message. If the server has no such address, it asks every 30 seconds.
+- While someone is watching, it posts JPEG pictures to `/api/v1/live`: 1280×720 at up to five a second, or 480×270 once a second in the light mode. Status reports follow every three seconds.
+- The first answer without a viewer ends it. The server keeps saying yes for 20 seconds after the maintainer leaves. If the server stops answering, the game stops after 20 seconds.
+- Pictures show the game only, as screenshots do: setup, the settings menu, error screens and Online Play send nothing. The collector keeps the newest picture in memory and never saves it.
+- The GPU copy never waits. Large pictures are copied over several frames, then scaled and compressed by the network worker. One HTTPS connection is kept open for all of it.
 
 ## Notifications and updates
 
 Both use the same server, so they work only while **Send anonymous logs** is on.
 
-- **Notifications** shows messages sent from the dashboard's **Notices** card, including its reminder to players on an older version. Each message covers the top of the screen for eight seconds, once per launch. It arrives with the next report. The setting is on by default, and a message received while it is off appears if it is switched on again during that launch. Screenshots never contain the message. During [Online Play](../online/README.md) messages wait until you leave it.
+- **Notifications** shows messages sent from the dashboard's **Notices** card, including its reminder to players on an older version. Each message covers the top of the screen for eight seconds, once per launch. It arrives with the next report or Live View check. The setting is on by default, and a message received while it is off appears if it is switched on again during that launch. Screenshots never contain the message. During [Online Play](../online/README.md) messages wait until you leave it.
 - **Updates** shows whether a newer version is out and its release notes. The game checks 20 seconds after reporting starts and then every 30 minutes, or after two minutes if a check fails. Opening the page or pressing Cross on it checks right away, at most once every ten seconds. The check sends only the project key and the version. The game never downloads or installs anything.
 
 ## Data and timing
@@ -27,7 +39,7 @@ Both use the same server, so they work only while **Send anonymous logs** is on.
 - The renderer samples the game texture before compositing the port UI. It skips setup, the settings menu, error screens and [Online Play](../online/README.md). Each readback expires after two seconds. One worker handles network I/O and sends the top-down RGB24 image. The collector stores a PNG.
 - The console model is the part number of the processor, which tells a PS5, PS5 Slim and PS5 Pro apart. Every console of the same model and firmware sends the same values. A value the console does not provide is sent empty.
 - The report contains one line generated from the performance fields. It excludes arbitrary log files, save contents, PS5 account names, hardware serial numbers, audio and system UI. The network endpoint can see the source IP. The stable installation ID lets the dashboard link reports from this installation.
-- The PS5 client uses verified HTTPS to `logs.callmebrado.xyz`. It posts to `/api/v1/ingest`, `/api/v1/screenshot` and `/api/v1/release`. Redirects are ignored. The PS5 runtime uses Cloudflare DNS to resolve the host.
+- The PS5 client uses verified HTTPS to `logs.callmebrado.xyz`. It posts to `/api/v1/ingest`, `/api/v1/screenshot`, `/api/v1/poll`, `/api/v1/live` and `/api/v1/release`. Redirects are ignored. The PS5 runtime uses Cloudflare DNS to resolve the host.
 
 ## Storage and controls
 
@@ -48,4 +60,4 @@ For the update check, publish releases on GitHub with tags such as `v1.0.2` that
 
 ## Local verification
 
-Run `sh tests/check.sh` from the framework root in Linux or WSL. The suite checks the worker, notices, update answers, saved choices, capture orientation and cancellation, and certificate validation. An integration test boots Pulse with the debug HUD on and routes its report and screenshot to a local mock. Test identities and frames stay under `build/`. The ordinary host builds have no reporting transport and the automated checks never post to Player Logs.
+Run `sh tests/check.sh` from the framework root in Linux or WSL. The suite checks the worker, Live View, notices, update answers, saved choices, capture orientation and cancellation, and certificate validation. An integration test boots Pulse with the debug HUD on and routes its report, screenshot and live pictures to a local mock. Test identities and frames stay under `build/`. The ordinary host builds have no reporting transport and the automated checks never post to Player Logs.

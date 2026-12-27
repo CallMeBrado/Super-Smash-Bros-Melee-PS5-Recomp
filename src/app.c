@@ -32,6 +32,7 @@ static struct {
 #ifdef GCF_OPENGL
     unsigned ticket;
     unsigned char *rgb;
+    int shot_width, shot_height;
 #endif
 } app;
 
@@ -205,7 +206,7 @@ static void report_frame(uint64_t now)
         if (!allow || !reports_pending(app.ticket)) {
             gl_display_cancel_game();
         } else {
-            int ready=gl_display_take_game(app.rgb,REPORT_WIDTH,REPORT_HEIGHT);
+            int ready=gl_display_take_game(app.rgb,app.shot_width,app.shot_height);
             if (!ready) return;
             if (ready<0) gl_display_cancel_game();
             reports_finish_frame(app.ticket,ready>0);
@@ -214,8 +215,8 @@ static void report_frame(uint64_t now)
         app.rgb=NULL;
     }
     if (allow) {
-        app.ticket=reports_want_frame(&app.rgb);
-        if (app.ticket && !gl_display_request_game(REPORT_WIDTH,REPORT_HEIGHT)) {
+        app.ticket=reports_want_frame(&app.rgb,&app.shot_width,&app.shot_height);
+        if (app.ticket && !gl_display_request_game(app.shot_width,app.shot_height)) {
             reports_finish_frame(app.ticket,false);
             app.ticket=0;
             app.rgb=NULL;

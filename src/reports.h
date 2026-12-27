@@ -11,7 +11,9 @@ enum {
     REPORTS_PENDING = 1,
     REPORTS_DELIVERED = 2,
     REPORT_WIDTH = 480,
-    REPORT_HEIGHT = 270
+    REPORT_HEIGHT = 270,
+    REPORT_LIVE_WIDTH = 1280,  /* Live View, or the size above when set to light */
+    REPORT_LIVE_HEIGHT = 720
 };
 
 enum {
@@ -42,9 +44,11 @@ const ReportUpdate *reports_update(void);
 void reports_check_update(void);
 /* Take a notice received since the last call. Each one is returned once. */
 bool reports_notice(char *out, size_t size);
-/* At most one ticket. Write top-down RGB24 pixels before returning the
+/* At most one ticket, for a screenshot or, only while the maintainer watches
+ * this session, a Live View picture. Either size above can be asked for.
+ * Write top-down RGB24 pixels of that size before returning the
  * ticket. The buffer remains owned by the worker after a successful handoff. */
-unsigned reports_want_frame(unsigned char **rgb);
+unsigned reports_want_frame(unsigned char **rgb, int *width, int *height);
 bool reports_pending(unsigned ticket);
 void reports_finish_frame(unsigned ticket, bool success);
 void reports_shutdown(void);

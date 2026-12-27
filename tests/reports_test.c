@@ -17,11 +17,13 @@ static void tick(uint64_t now, bool enabled, bool shots, int boot)
 static void no_ticket(void)
 {
     unsigned char *p = NULL;
-    assert(!reports_want_frame(&p) && !reports_pending(0));
+    int w, h;
+    assert(!reports_want_frame(&p, &w, &h) && !reports_pending(0));
 }
 
 #ifdef GCF_HTTPS
 #include "https_post.h"
+#include "reports/control.h"
 #include "reports/identity.h"
 #include "reports/wire.h"
 #include <pthread.h>
@@ -29,9 +31,12 @@ static void no_ticket(void)
 
 static pthread_t display;
 static char id_path[128], log_path[128], install[33], session[33], previous[33];
-static atomic_uint ingests, images, cancelled, checks;
+static atomic_uint ingests, images, cancelled, checks, polls, live, kept, closes;
+static atomic_int live_height;
 static atomic_int response, release_code = 200;
 static _Atomic(const char *) controls;
+static _Atomic(const char *) watching = "{\"ok\":true}"; /* poll and picture replies */
+static atomic_int live_code = 200;
 static _Atomic(const char *) release = "{\"ok\":true,\"update\":0,\"latest\":\"1.0.0\",\"notes\":\"\"}";
 enum { WAIT_FOR_CANCEL = -1 };
 static uint64_t check_due;
@@ -62,6 +67,19 @@ static void launch(void)
     memcpy(previous, session, sizeof previous);
     session[0] = 0;
     reports_init(directory);
+}
+
+static int reply_with(int code, const char *body, char *reply, size_t capacity, const _Atomic bool *cancel)
+{
+    if (code == WAIT_FOR_CANCEL) {
+        for (int i = 0; i < 3000 && !*cancel; ++i) usleep(1000);
+        assert(*cancel);
+        ++cancelled;
+        return 0;
+    }
+    assert(strlen(body) < capacity);
+    strcpy(reply, body);
+    return code;
 }
 
 int https_post(const char *host, unsigned port, const char *path, const char *type,
@@ -102,18 +120,45 @@ int https_post(const char *host, unsigned port, const char *path, const char *ty
         for (size_t i = 0; i < length; ++i) assert(rgb[i] == (unsigned char)i);
         ++images;
     }
-    if (code == WAIT_FOR_CANCEL) {
-        for (int i = 0; i < 3000 && !*cancel; ++i) usleep(1000);
-        assert(*cancel);
-        ++cancelled;
-        return 0;
-    }
-    assert(strlen(body) < capacity);
-    strcpy(reply, body);
-    return code;
+    return reply_with(code, body, reply, capacity, cancel);
 }
 
-static void at(uint64_t now) { tick(now, true, capture, 2); }
+void https_close(void) { ++closes; }
+
+/* Polls, live pictures and the reports sent while live share a connection. */
+int https_post_keep(const char *host, unsigned port, const char *path, const char *type,
+                    const void *data, size_t length, char *reply, size_t capacity, const _Atomic bool *cancel)
+{
+    char expected[256];
+    ++kept;
+    if (!strcmp(path, "/api/v1/ingest"))
+        return https_post(host, port, path, type, data, length, reply, capacity, cancel);
+    assert(!pthread_equal(display, pthread_self()));
+    assert(!strcmp(host, REPORT_DEFAULT_SERVER) && port == 443 && cancel);
+    if (!strcmp(path, "/api/v1/poll")) {
+        snprintf(expected, sizeof expected, "{\"project\":\"" GCF_REPORT_PROJECT
+                 "\",\"install\":\"%.32s\",\"session\":\"%.32s\"}", install, session);
+        assert(!strcmp(type, "application/json") && length == strlen(data) && !strcmp(data, expected));
+        ++polls;
+    } else {
+        const int height = live_height, width = height * 16 / 9;
+        snprintf(expected, sizeof expected, "/api/v1/live?project=" GCF_REPORT_PROJECT
+                 "&install=%.32s&session=%.32s&width=%d&height=%d&format=jpeg", install, session, width, height);
+        assert(!strcmp(path, expected) && !strcmp(type, "image/jpeg"));
+        const unsigned char *jpeg = data;
+        assert(length > 600 && jpeg[0] == 0xff && jpeg[1] == 0xd8 && jpeg[length - 1] == 0xd9);
+        ++live;
+    }
+    return reply_with(live_code, watching, reply, capacity, cancel);
+}
+
+/* A poll due at the same time has to finish before anything else can start. */
+static void at(uint64_t now)
+{
+    tick(now, true, capture, 2);
+    usleep(500);
+    tick(now, true, capture, 2);
+}
 
 static void wait_count(atomic_uint *counter, unsigned n)
 {
@@ -139,7 +184,7 @@ static void start(const char *config, int code)
 {
     launch();
     assert(reports_status() == REPORTS_OFF);
-    ingests = images = cancelled = checks = 0;
+    ingests = images = cancelled = checks = polls = live = kept = 0;
     controls = config;
     response = code;
     check_due = 20 * SEC;
@@ -155,9 +200,10 @@ static void start(const char *config, int code)
 static unsigned take(void)
 {
     unsigned char *p = NULL;
-    assert(!reports_want_frame(NULL));
-    unsigned ticket = reports_want_frame(&p);
-    assert(ticket && p && reports_pending(ticket));
+    int w, h;
+    assert(!reports_want_frame(NULL, &w, &h));
+    unsigned ticket = reports_want_frame(&p, &w, &h);
+    assert(ticket && p && reports_pending(ticket) && w == REPORT_WIDTH && h == REPORT_HEIGHT);
     no_ticket();
     reports_finish_frame(ticket + 1, true);
     assert(reports_pending(ticket));
@@ -456,6 +502,154 @@ static void cancellation(void)
     }
 }
 
+/* Offer the next live picture, drawn as a gradient, and wait for its upload. */
+static void live_picture(uint64_t now, int height)
+{
+    unsigned char *p = NULL;
+    int w = 0, h = 0;
+    unsigned ticket = 0;
+    const unsigned before = live;
+    for (int i = 0; i < 3000 && !ticket; ++i) {
+        tick(now, true, true, 2);
+        ticket = reports_want_frame(&p, &w, &h);
+        if (!ticket) usleep(1000);
+    }
+    assert(ticket && h == height && w == height * 16 / 9);
+    for (int i = 0; i < w * h * 3; ++i) p[i] = (unsigned char)(i / 3 % w * 255 / w);
+    live_height = height;
+    reports_finish_frame(ticket, true);
+    wait_count(&live, before + 1);
+}
+
+/* Let a finished job settle at the same moment and check nothing was offered. */
+static void quiet(uint64_t now)
+{
+    const unsigned p = polls, l = live, r = ingests;
+    for (int i = 0; i < 5; ++i) at(now);
+    no_ticket();
+    assert(polls == p && live == l && ingests == r);
+}
+
+/* The collector answers every request the same way while someone watches. */
+static void watch(const char *reply) { controls = watching = reply; }
+
+static void live_view(void)
+{
+    static const char on[] = "{\"ok\": true, \"live\": 1, \"live_fps\": 5, \"live_h\": 720, \"shot_interval\": 0}";
+    static const char light[] = "{\"ok\":true,\"live\":1,\"live_fps\":1,\"live_h\":270,\"shot_interval\":0}";
+    static const char off[] = "{\"ok\":true,\"shot_interval\":0}";
+    char text[128];
+
+    /* Nobody is watching: a small question every five seconds, no pictures. */
+    start(off, 200);
+    watch(off);
+    for (unsigned i = 1; i <= 3; ++i) {
+        at((5 + 5 * i) * SEC - 1);
+        no_ticket();
+        assert(polls == i - 1);
+        at((5 + 5 * i) * SEC);
+        wait_count(&polls, i);
+    }
+    /* No questions while the game is not visible. */
+    tick(26 * SEC, true, false, 2);
+    tick(27 * SEC, true, true, 1);
+    assert(polls == 3 && !live);
+    /* Get the update check out of the way. */
+    settle(28 * SEC, 1, REPORTS_DELIVERED);
+    quiet(28 * SEC);
+    /* Someone starts watching. Five pictures a second at most. */
+    watch(on);
+    at(33 * SEC);
+    live_picture(33 * SEC, 720);
+    quiet(33 * SEC + SEC / 5 - 1);
+    live_picture(33 * SEC + SEC / 5, 720);
+    /* Status follows every three seconds, on the same connection. */
+    settle(36 * SEC, 3, REPORTS_DELIVERED);
+    assert(kept == polls + live + 2);
+    live_picture(36 * SEC, 720);
+    settle(39 * SEC, 4, REPORTS_DELIVERED);
+    /* The viewer picks the light mode. */
+    watch(light);
+    live_picture(39 * SEC, 720);
+    live_picture(40 * SEC, 270);
+    quiet(41 * SEC - 1);
+    /* The first reply that says nobody is watching ends it. */
+    watch(off);
+    live_picture(41 * SEC, 270);
+    quiet(41 * SEC);
+    const unsigned asked = polls;
+    quiet(46 * SEC - 1);
+    at(46 * SEC);
+    wait_count(&polls, asked + 1);
+    quiet(47 * SEC);
+
+    /* A lost live picture never marks the last report as failed. Without any
+     * reply everything stops within twenty seconds. */
+    watch(on);
+    at(51 * SEC);
+    live_picture(51 * SEC, 720);
+    live_code = response = 0;
+    live_picture(52 * SEC, 720);
+    live_picture(53 * SEC, 720);
+    assert(reports_status() == REPORTS_DELIVERED);
+    settle(54 * SEC, 6, REPORTS_FAILED);
+    quiet(56 * SEC);
+    settle(57 * SEC, 7, REPORTS_FAILED);
+    settle(70 * SEC, 8, REPORTS_FAILED);
+    quiet(74 * SEC);
+    watch(off);
+    live_code = response = 200;
+    settle(130 * SEC, 9, REPORTS_DELIVERED);
+
+    /* Opening the settings menu stops the picture that is on its way. */
+    watch(on);
+    at(135 * SEC);
+    live_picture(135 * SEC, 720);
+    live_code = WAIT_FOR_CANCEL;
+    live_picture(136 * SEC, 720);
+    tick(136 * SEC + 1, true, false, 2);
+    wait_count(&cancelled, 1);
+    live_code = 200;
+    tick(137 * SEC, true, false, 2);
+    quiet(137 * SEC);
+    /* So does the switch, which also closes the connection. */
+    at(142 * SEC);
+    live_picture(142 * SEC, 720);
+    const unsigned closed = closes;
+    tick(143 * SEC, false, true, 2);
+    no_ticket();
+    wait_count(&closes, closed + 1);
+    assert(reports_status() == REPORTS_OFF);
+    reports_shutdown();
+
+    /* A message can arrive with a question. */
+    watching = "{\"ok\":true,\"notice_id\":21,\"notice\":\"Quick\"}";
+    start("{\"shot_interval\":0}", 200);
+    at(10 * SEC);
+    wait_count(&polls, 1);
+    at(11 * SEC);
+    assert(reports_notice(text, sizeof text) && !strcmp(text, "Quick"));
+    /* A server without Live View is asked less often. */
+    live_code = 404;
+    at(15 * SEC);
+    wait_count(&polls, 2);
+    at(16 * SEC);
+    settle(45 * SEC - 1, 1, REPORTS_DELIVERED);
+    assert(polls == 2);
+    at(46 * SEC);
+    wait_count(&polls, 3);
+    reports_shutdown();
+    live_code = 200;
+    watching = off;
+
+    ReportLive l;
+    assert(report_live(&l, "{\"live\":2}") && l.fps == 1 && l.height == 270);
+    assert(report_live(&l, "{\"live\":1,\"live_fps\":60,\"live_h\":2160}") && l.fps == 5 && l.height == 720);
+    static const char *const bad[] = {off, "", "{\"live\":0}", "{\"live\":11}", "{\"live\":\"1\"}",
+        "{\"live\":1,\"live\":1}", "{\"notice\":\"\\\"live\\\":1\"}", "{\"live\":1"};
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) assert(!report_live(&l, bad[i]));
+}
+
 static void damaged_identity(void)
 {
     launch();
@@ -497,6 +691,7 @@ int main(void)
     notices_once();
     console();
     cancellation();
+    live_view();
     damaged_identity();
     assert(!unlink(id_path) && !unlink(log_path));
 #else

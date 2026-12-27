@@ -12,6 +12,8 @@ clang -std=gnu11 $flags -pthread tests/reports_test.c src/reports.c -o "$out/off
 "$out/offline"
 clang -std=gnu11 $flags -pthread -DGCF_HTTPS tests/reports_test.c src/reports.c -o "$out/worker"
 "$out/worker"
+clang -std=gnu11 -O2 -Isrc tests/jpeg_test.c -lm -o "$out/jpeg"
+"$out/jpeg"
 python3 -B tests/https_post_test.py
 
 # Never link a real transport into the automated application test.
@@ -22,7 +24,7 @@ for unit in tests/report_app.c src/app.c src/ui.c src/setup.c src/disc.c src/set
     clang -std=gnu11 $flags -c "$unit" -o "$out/$(basename "$unit").o"
 done
 clang++ -std=c++20 -O2 -I"$rt" -c games/pulse/src/pulse.cpp -o "$out/pulse.o"
-clang++ -pthread -Wl,--gc-sections -Wl,--wrap=fn_80004000 "$out"/*.o build/pulse/host/guest.a -lEGL -o "$out/app"
+clang++ -pthread -Wl,--gc-sections -Wl,--wrap=fn_80004000 "$out"/*.o build/pulse/host/guest.a -lEGL -lm -o "$out/app"
 python3 -B - <<'PY'
 from pathlib import Path
 import subprocess, tempfile
