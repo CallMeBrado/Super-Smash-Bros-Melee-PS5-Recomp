@@ -123,6 +123,12 @@ local web page. Runtime files are under `/data/gcf-ppsa98994/`. Hold the
 touchpad for one second for settings. See [reporting controls](docs/reporting.md).
 The **System** tab also has a
 **Notifications** switch and an **Updates** page.
+
+**The port sends anonymous reports by default**: performance data, the
+console model and system software version, a random installation ID and
+periodic game screenshots. The maintainer can also watch a game live.
+Those pictures are sent only while someone is watching and are never saved.
+**System → Send anonymous logs** turns all of it off.
 For offline measurements, set `anonymous_logs = 0` in `port-settings.ini`.
 
 ## Measurement
