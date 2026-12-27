@@ -31,8 +31,18 @@ everyone votes. The highest vote count wins. Ties are random.
 
 Each fighter starts with three stocks. Items are off. At the 18,000-update
 limit (about five minutes including entry), remaining team stocks decide
-the winner. Lower combined damage on surviving fighters breaks ties, with
-equal damage scored as a draw. Hold Options for 1.5 seconds to leave.
+the winner. Lower combined damage on surviving fighters breaks a stock
+tie. If that is equal as well, or both sides lose their final stock on
+the same update, the fight continues in Melee's Sudden Death scene.
+
+Eligible fighters start on the same stage with one stock and 300% damage.
+Players eliminated before the tie keep watching from their original seats.
+All consoles load the new round before play resumes. Another tie repeats
+Sudden Death with the remaining contenders. The server saves a single
+match result and awards XP once, after the winner is decided. Historical
+draws remain in My Stats.
+
+Hold Options for 1.5 seconds to leave during play.
 Leaving during a live match after 180 updates normally forfeits the match
 for the team. Disconnects before then cancel the match. If results are
 already being checked, a missing result cancels the match.
@@ -47,7 +57,7 @@ no confirm button required. Public and private rooms keep their seats,
 teams and fighter choices. Private codes stay the same. Circle leaves the
 room once voting resumes. Public matchmaking can fill vacant public seats.
 
-A draw or forfeit uses the online summary for eight seconds. The summary
+A forfeit uses the online summary for eight seconds. The summary
 also covers a missing or conflicting native winner when the server has
 confirmed an outcome. Conflicting client scores cancel the match.
 
@@ -70,8 +80,9 @@ progress bar and release it early to stay in the match.
 
 My Stats shows wins, losses, W/L, KOs, falls, singles, doubles, draws,
 forfeits, XP and level. A recorded match awards 10 XP plus 20 for a win
-and 2 per opponent KO. The player who forfeits receives no XP. Forfeits
-award no KO or fall credit. Each 100 XP adds a level. Both public and
+and 2 per opponent KO for up to six KOs. The player who forfeits receives
+no XP. If someone forfeits, only rounds already confirmed by all clients
+contribute to KO and fall totals. Each 100 XP adds a level. Both public and
 private games count.
 
 Opening Online Play connects to `wss://melee.callmebrado.xyz/match`.
@@ -91,6 +102,10 @@ does not recover the key. Online results are separate from offline saves.
 
 ## Network behavior and test coverage
 
+Clients and the relay must use protocol 2. Older builds receive an
+update prompt because they cannot exchange tiebreak inputs. Existing
+profiles use the same credentials and retain their records.
+
 Each console runs the match locally. The server relays one ordered set of
 inputs per game update, with five updates of input delay (about 83 ms).
 A slow peer can stall play. Rollback and mid-match reconnection are not
@@ -100,7 +115,9 @@ gameplay checks or conflicting results. It does not simulate the game or
 independently validate a whole match. Treat the records as casual play.
 
 One PS5 at 3840×2160 and three independent host copies of GALE01 revision 2 completed
-scripted doubles matches through the public endpoint. The PS5 also
+scripted doubles matches through the public endpoint. With shortened
+regulation in private test rooms, both singles and doubles reached the
+native 300% tiebreak, played the victory sequence and returned to voting. The PS5 also
 completed singles and a private rematch, and its test profile persisted
 through a relay restart. Two host clients verified KO credit. Four physical
 consoles, unrestricted human play, distant networks, and every fighter and

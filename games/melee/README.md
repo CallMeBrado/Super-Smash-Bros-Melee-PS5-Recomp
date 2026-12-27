@@ -156,6 +156,14 @@ five local game-only frames and a scene, seat and vote trace. Use the
 same room code for the other test clients. Check for scene 02/04 followed
 by page 6, native 0, same 1, full seat count and new votes. The last
 presented scene may remain 02/04 while the lobby pauses guest drawing.
+To force a timed draw, add `arena-sudden.once` before launching with
+the above three files. Connect matching diagnostic peers using protocol
+2T. These private tests use an isolated set of records and a six-second
+regulation round. Keep all players neutral until Sudden Death. During
+scene 02/03 the trace should show `sudden=1` and `at300=3` in singles or
+`at300=f` in full doubles. XP must remain unchanged until a win. The test
+adds captures of time-up, the Sudden Death banner and the live round.
+
 The release build omits this harness.
 
 ## Local stage previews

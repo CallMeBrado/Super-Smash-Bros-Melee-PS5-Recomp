@@ -178,7 +178,7 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
             cmd.append('-DMELEE_WIDESCREEN')
         if slug=='melee' and p==Path('guest/bridge.cpp'):
             cmd.append('-DMELEE_REALTIME')
-        if ps5 and slug=='melee' and p in (Path('platform/ps5.c'),Path('platform/gcn_system.cpp'),Path('src/arena_client.c'),adapter/'scene.cpp') and benchmark:
+        if ps5 and slug=='melee' and p in (Path('platform/ps5.c'),Path('platform/gcn_system.cpp'),Path('src/arena_client.c'),adapter/'scene.cpp',adapter/'arena.cpp') and benchmark:
             cmd.append('-DMELEE_BENCH')
         if ps5 and slug=='melee' and p in (Path('guest/bridge.cpp'), gl/'gx_gl.cpp', Path('src/ui.c')):
             cmd.append('-DMELEE_INTERPOLATION')
@@ -215,7 +215,7 @@ def build(slug, cfg, gen, target, jobs, *, benchmark=False, test_120=False):
     wraps = [f'--wrap=fn_{addr:08X}' for addr in cfg.get('wrap', [])]
     if ps5:
         if slug=='melee':
-            wraps.extend('--wrap=fn_'+a for a in ('800198E0','8001CDB4','801A55EC','8016E934','801B15C8','801B16C8','8015D00C'))
+            wraps.extend('--wrap=fn_'+a for a in ('800198E0','8001CDB4','801A55EC','8016E934','801B15C8','8016EBC0','801B1688','801B16C8','8015D00C'))
         if benchmark and slug=='melee':
             wraps.extend(['--wrap=fn_8033DB4C','--wrap=fn_80380580'])
         from tools import ps5 as native_link

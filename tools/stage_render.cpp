@@ -96,6 +96,7 @@ bool arena_exchange(unsigned,uint32_t,uint64_t pads[4]) {
     std::memset(pads,0,4*sizeof *pads);
     return true;
 }
+void arena_tie(unsigned,unsigned,const unsigned*,const unsigned*) { std::_Exit(6); }
 void arena_end(unsigned,unsigned,const unsigned*,const unsigned*) { std::_Exit(6); }
 
 // Suppress fighter, shadow, reflection and HUD draw callbacks only in

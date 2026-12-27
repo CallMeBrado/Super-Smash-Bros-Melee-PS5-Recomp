@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include "arena/arena.h"
 extern uint64_t melee_scene(void);
+extern unsigned melee_sudden_checks(void);
 extern void melee_test_stage(unsigned);
 /* Local development harness. Opt in for one launch only with benchmark.once.
  * First line is a duration in seconds, then optional "first_GX last_GX mask [lx ly]"
@@ -17,9 +18,10 @@ static struct {
 
 extern unsigned melee_eligible(void);
 
-static int arena_mode,arena_phase,arena_page=-1;
+static int arena_mode,arena_phase,arena_page=-1,arena_sudden;
 static uint64_t arena_next;
 int melee_test_online(void) { return arena_mode; }
+int melee_test_sudden(void) { return arena_sudden; }
 
 /* Opt in with arena-ui.once alongside the two benchmark markers. Only
  * scripted private rooms use this path. Save the opaque menu canvas, never
@@ -82,12 +84,18 @@ static void benchmark_menu_save(const uint32_t *pixels)
 /* arena-victory.once is a separate local opt-in for the private script.
  * The only source of pixels is the uncomposited GX image. A room code is
  * compared in memory only. The trace contains neither names nor codes. */
-static const struct { int scene; unsigned ms; const char *path; } victory_frames[]={
-    {2,  300, DATA_DIR "/arena-victory-game.ppm"},
-    {2, 1100, DATA_DIR "/arena-victory-finish.ppm"},
-    {4,  450, DATA_DIR "/arena-victory-pose1.ppm"},
-    {4, 1400, DATA_DIR "/arena-victory-pose2.ppm"},
-    {4, 3100, DATA_DIR "/arena-victory-result.ppm"}
+/* Capture phases can share a scene, since a tie ends in TIME! and
+ * the decisive GAME! can also be in the Sudden Death scene. */
+enum { CAP_END=2, CAP_SUDDEN=3, CAP_POSE=4, CAP_TIE=5 };
+static const struct { int phase; unsigned ms; const char *path; } victory_frames[]={
+    {CAP_END,     300, DATA_DIR "/arena-victory-game.ppm"},
+    {CAP_END,    1100, DATA_DIR "/arena-victory-finish.ppm"},
+    {CAP_POSE,    450, DATA_DIR "/arena-victory-pose1.ppm"},
+    {CAP_POSE,   1400, DATA_DIR "/arena-victory-pose2.ppm"},
+    {CAP_POSE,   3100, DATA_DIR "/arena-victory-result.ppm"},
+    {CAP_TIE,     400, DATA_DIR "/arena-victory-time.ppm"},
+    {CAP_SUDDEN,  300, DATA_DIR "/arena-victory-sudden.ppm"},
+    {CAP_SUDDEN, 1100, DATA_DIR "/arena-victory-play.ppm"}
 };
 static struct {
     int enabled,scene,stay;
@@ -105,6 +113,7 @@ static void benchmark_victory_start(void)
     fclose(f);
     if (unlink(DATA_DIR "/arena-victory.once")) return;
     victory.enabled=1;
+    arena_sudden=!unlink(DATA_DIR "/arena-sudden.once");
     unlink(DATA_DIR "/arena-victory.log");
     for (unsigned i=0;i<sizeof victory_frames/sizeof victory_frames[0];i++)
         unlink(victory_frames[i].path);
@@ -117,7 +126,13 @@ static void benchmark_victory(const ArenaView *v,uint64_t now)
     int same=!strcmp(victory.room,v->code);
     uint64_t scene=melee_scene();
     unsigned major=scene>>40,minor=(scene>>32)&255;
-    int phase=major==2 && v->native && (minor==2 || minor==4) ? (int)minor : 0;
+    int phase=0;
+    if (major==2) {
+        if (minor==4 && v->native==2) phase=CAP_POSE;
+        else if ((minor==2 || minor==3) && v->native==1) phase=CAP_END;
+        else if (arena_sudden && minor==2 && v->native==3) phase=CAP_TIE;
+        else if (arena_sudden && minor==3 && v->sudden && v->screen==ARENA_PLAY) phase=CAP_SUDDEN;
+    }
     if (victory.scene!=phase) {
         victory.scene=phase;
         victory.entered=now;
@@ -130,8 +145,9 @@ static void benchmark_victory(const ArenaView *v,uint64_t now)
     }
     char state[sizeof victory.last];
     snprintf(state,sizeof state,"scene=%02x/%02x page=%d native=%d same=%d count=%d/%d seats=%x votes=%x "
-             "stage=%d winner=%d xp=%u wins=%u losses=%u",major,minor,v->screen,v->native,same,
-             v->count,v->mode,seats,votes,v->stage,v->winner,v->stats.xp,v->stats.wins,v->stats.losses);
+             "stage=%d winner=%d xp=%u wins=%u losses=%u sudden=%d at300=%x",
+             major,minor,v->screen,v->native,same,v->count,v->mode,seats,votes,v->stage,
+             v->winner,v->stats.xp,v->stats.wins,v->stats.losses,v->sudden,melee_sudden_checks());
     if (strcmp(state,victory.last)) {
         strcpy(victory.last,state);
         FILE *out=fopen(DATA_DIR "/arena-victory.log","a");
@@ -144,7 +160,7 @@ static void benchmark_victory(const ArenaView *v,uint64_t now)
 
     if (!same || !phase || !v->connected || bench.read_pending) return;
     for (unsigned i=0;i<sizeof victory_frames/sizeof victory_frames[0];i++) {
-        if (phase!=victory_frames[i].scene || (victory.requested&(1u<<i)) ||
+        if (phase!=victory_frames[i].phase || (victory.requested&(1u<<i)) ||
             now-victory.entered<victory_frames[i].ms*1000u) continue;
         if (gl_display_request_game(480,270)) {
             victory.requested|=1u<<i;
@@ -237,7 +253,9 @@ static int benchmark_pad(AppPad *pad,uint64_t now)
         if (menu_capture.enabled && benchmark_menu_wait(&v,now)) return 1;
         if (v.native) return 1; /* Never skip or steer the victory scene. */
         if (v.screen==ARENA_PLAY) {
-            pad->lx=victory.stay ? 128:255;
+            /* Let regulation expire tied. Only the extra round gets
+             * scripted directional input. No writes to guest gameplay. */
+            pad->lx=arena_sudden ? (v.sudden ? 255:128) : (victory.stay ? 128:255);
             return 1;
         }
         if (now>=arena_next) {
@@ -248,7 +266,9 @@ static int benchmark_pad(AppPad *pad,uint64_t now)
             } else if (arena_phase==2 && v.screen==ARENA_PICK) {pad->buttons=0x4000;arena_phase=3;}
             else if (arena_phase==3 && v.screen==ARENA_LOBBY) {
                 int stage=0;
-                for (int j=0;j<4;j++) if (v.stages[j]==31 || v.stages[j]==32) stage=j;
+                static const int preference[]={8,2,3,28,31,32};
+                for (unsigned k=0;k<sizeof preference/sizeof preference[0];k++)
+                    for (int j=0;j<4;j++) if (v.stages[j]==preference[k]) stage=j;
                 if (v.cursor!=stage) pad->buttons=((v.cursor^stage)&2) ? 64 : 32;
                 else {pad->buttons=0x4000;arena_phase=4;}
             }

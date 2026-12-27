@@ -16,7 +16,12 @@ STAGES = (2, 3, 8, 28, 31, 32)
 ROSTER = frozenset(range(26))
 DELAY = 5
 MAX_TICKS = 18000
+TEST_TICKS = 360
 LIMIT = 96
+
+
+class UpdateRequired(ValueError):
+    pass
 
 
 class RecordBook:
@@ -35,8 +40,11 @@ class RecordBook:
                 winner INTEGER, reason TEXT, frames INTEGER);
         """)
 
-    def profile(self, key):
-        uid = hashlib.sha256(bytes.fromhex(key)).hexdigest()
+    def profile(self, key, diagnostic=False):
+        # A short test match must never increment the normal profile, even
+        # if a custom client authenticates both modes with the same key.
+        prefix = b'melee-test:' if diagnostic else b''
+        uid = hashlib.sha256(prefix + bytes.fromhex(key)).hexdigest()
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO players(id) VALUES(?)", (uid,))
         return uid
@@ -49,7 +57,7 @@ class RecordBook:
         with self.db:
             row = self.db.execute("INSERT OR IGNORE INTO results VALUES(?,?,?,?,?,?,?)",
                                   (room.match, int(time.time()), room.size, room.stage,
-                                   winner, reason, room.tick))
+                                   winner, reason, room.completed_ticks + room.tick))
             if row.rowcount != 1:
                 return
             for i, p in enumerate(room.seats):
@@ -66,6 +74,7 @@ class Player:
     def __init__(self, ws):
         self.ws = ws
         self.room = self.uid = None
+        self.diagnostic = False
         self.name = ''
         self.queue = asyncio.Queue(128)
         self.vote = -1
@@ -88,7 +97,8 @@ class Player:
 
 
 class Room:
-    def __init__(self, relay, size, code):
+    def __init__(self, relay, size, code, diagnostic=False):
+        self.diagnostic = diagnostic
         self.relay = relay
         self.size = size
         self.code = code
@@ -98,7 +108,7 @@ class Room:
         self.stages = secrets.SystemRandom().sample(STAGES, 4)
         self.frames = {}
         self.scores = {}
-        self.tick = 0
+        self.tick = self.completed_ticks = 0
         self.match = ''
         self.stage = 0
 
@@ -143,18 +153,29 @@ class Room:
         votes = [sum(p.vote==n for p in self.seats) for n in range(4)]
         self.stage = secrets.choice([s for i,s in enumerate(self.stages) if votes[i]==max(votes)])
         self.match = secrets.token_hex(16)
+        self.completed_ticks = 0
+        self.falls = [0]*self.size
+        self.kos = [0]*self.size
+        self.load_round([3]*self.size)
+        seed = secrets.randbelow(2**31-1)+1
+        for i,p in enumerate(self.seats):
+            p.send('BEGIN', self.size, i, seed, self.stage, *(a.fighter for a in self.seats))
+
+    def load_round(self, stocks):
+        # Sudden Death retains the entire room, including any spectators.
+        # All consoles must load the scene before exchanging tick zero.
         self.deadline = time.monotonic()+50
         self.state = 'loading'
+        self.stocks = stocks
+        self.limit = TEST_TICKS if self.diagnostic and not self.completed_ticks else MAX_TICKS
         self.tick = 0
         self.frames.clear()
         self.scores.clear()
-        seed = secrets.randbelow(2**31-1)+1
-        for i,p in enumerate(self.seats):
+        for p in self.seats:
             p.seq, p.ready = 0,False
-            p.send('BEGIN', self.size, i, seed, self.stage, *(a.fighter for a in self.seats))
 
     def frame(self,p,seq,pad,check):
-        if self.state!='live' or p in self.scores or seq!=p.seq or seq>self.tick+DELAY+2 or seq>MAX_TICKS:
+        if self.state!='live' or p in self.scores or seq!=p.seq or seq>self.tick+DELAY+2 or seq>=self.limit:
             raise ValueError("out-of-order input")
         if not re.fullmatch('[0-9a-f]{16}',pad) or int(pad[:4],16)&0xf000:
             raise ValueError("invalid input")
@@ -172,37 +193,63 @@ class Room:
             self.tick+=1
             self.deadline=time.monotonic()+10
 
-    def score(self,p,args):
+    def score(self,p,args,tie=False):
         if self.state!='live' or p in self.scores or len(args)!=2*self.size+2:
             raise ValueError("invalid score")
+        if not all(re.fullmatch('[0-9]{1,5}',x) for x in args):
+            raise ValueError("invalid score field")
+        # END ticks winner falls... kos... or TIE ticks falls... kos... mask
         values=tuple(map(int,args))
-        ticks,winner=values[:2]
-        falls=values[2:2+self.size]
-        kos=values[2+self.size:]
-        if (ticks!=p.seq or ticks<120 or ticks>MAX_TICKS or winner not in (0,1,2)
-            or any(x<0 or x>3 for x in falls) or any(x<0 or x>6 for x in kos)
+        ticks=values[0]
+        winner=None if tie else values[1]
+        mask=values[-1] if tie else 0
+        counts=values[1:-1] if tie else values[2:]
+        falls,kos=counts[:self.size],counts[self.size:]
+        sudden=bool(self.completed_ticks)
+        if (ticks!=p.seq or ticks<(1 if sudden else 120) or ticks>self.limit
+            or (not tie and winner not in (0,1))
+            or any(f>stock for f,stock in zip(falls,self.stocks))
+            or any(k>(self.size//2 if sudden else 6) or (k and not stock)
+                   for k,stock in zip(kos,self.stocks))
             or sum(kos)>sum(falls)):
             raise ValueError("impossible score")
-        alive = [sum(3-falls[i] for i in range(team,self.size,2)) for team in (0,1)]
-        if ticks<MAX_TICKS and min(alive)>0:
-            raise ValueError("unfinished match")
-        if alive[0]!=alive[1] and winner!=int(alive[1]>alive[0]):
+        left=[stock-f for stock,f in zip(self.stocks,falls)]
+        alive=[sum(left[team::2]) for team in (0,1)]
+        if ticks<self.limit and min(alive)>0:
+            raise ValueError("unfinished round")
+        if tie:
+            active=sum(1<<i for i,n in enumerate(self.stocks) if n)
+            survivors=sum(1<<i for i,n in enumerate(left) if n)
+            # At time, only survivors continue. A double KO leaves no
+            # stocks, so require consensus on the final contestants.
+            if (alive[0]!=alive[1] or mask & ~active or not mask & 5 or not mask & 10
+                or (survivors and mask!=survivors)):
+                raise ValueError("invalid sudden death lineup")
+        elif not max(alive) or (alive[0]!=alive[1] and winner!=int(alive[1]>alive[0])):
             raise ValueError("wrong winner")
-        self.scores[p]=values
-        if len(self.scores)==self.size:
-            if len(set(self.scores.values()))!=1:
-                self.cancel('Results did not match')
-            else:
-                self.finish(winner,'complete',falls,kos)
-
-    def finish(self,winner,reason,falls,kos,leaving=None):
-        if self.state!='live':
+        report=(ticks,winner,falls,kos,mask)
+        if self.scores and next(iter(self.scores.values()))!=report:
+            self.cancel('Results did not match')
             return
-        self.relay.book.finish(self,winner,reason,falls,kos,leaving)
+        self.scores[p]=report
+        if len(self.scores)!=self.size:
+            return
+        for i in range(self.size):
+            self.falls[i]+=falls[i]
+            self.kos[i]+=kos[i]
+        if tie:
+            self.completed_ticks+=ticks
+            self.load_round([(mask>>i)&1 for i in range(self.size)])
+            self.broadcast('SUDDEN')
+        else:
+            self.finish(winner,'complete')
+
+    def finish(self,winner,reason,leaving=None):
+        self.relay.book.finish(self,winner,reason,self.falls,self.kos,leaving)
         self.state='result'
         # The first two seconds are the native GAME/TIME finish. Leave
         # room for the results scene to load and play the winning pose.
-        self.deadline=time.monotonic()+(11 if reason=='complete' and winner!=2 else 8)
+        self.deadline=time.monotonic()+(11 if reason=='complete' else 8)
         for p in self.seats:
             if p is not leaving:
                 p.send('RESULT',winner,reason,*self.relay.book.stats(p.uid))
@@ -216,8 +263,9 @@ class Room:
         self.seats=[None]*self.size
 
     def leave(self,p):
-        if self.state=='live' and self.tick>=180 and not self.scores:
-            self.finish(1-self.seats.index(p)%2,'forfeit',[0]*self.size,[0]*self.size,p)
+        if (self.state in ('live','loading') and self.completed_ticks+self.tick>=180
+            and not self.scores):
+            self.finish(1-self.seats.index(p)%2,'forfeit',p)
         self.seats[self.seats.index(p)]=None
         p.room=None
         if self.state in ('loading','live'):
@@ -257,11 +305,14 @@ class Relay:
             raise ValueError()
         op,*args=fields
         if not p.uid:
-            if op!='HELLO' or len(args)!=3 or args[0]!='1' or not re.fullmatch('[0-9a-f]{64}',args[1]):
-                raise ValueError('Version or profile error')
+            if op!='HELLO' or len(args)!=3 or not re.fullmatch('[0-9a-f]{64}',args[1]):
+                raise ValueError('Invalid profile')
+            if args[0] not in ('2','2T'):
+                raise UpdateRequired('Update Melee to play online.')
+            p.diagnostic=args[0]=='2T'
             if not re.fullmatch('[0-9a-f]{2,48}',args[2]) or len(args[2])%2:
                 raise ValueError('Invalid name')
-            uid=self.book.profile(args[1])
+            uid=self.book.profile(args[1],p.diagnostic)
             if uid in self.players:
                 p.send('ERROR','Already connected')
                 return
@@ -278,19 +329,23 @@ class Relay:
             if size not in ('2','4') or int(fighter) not in ROSTER:
                 raise ValueError('Missing selection')
             size=int(size)
+            if p.diagnostic and code=='-':
+                p.send('ERROR','Test clients require a private room')
+                return
             if code=='-':
                 room=next((r for r in self.rooms if r.size==size and r.code=='-' and r.state=='lobby' and None in r.seats),None)
                 if not room:
-                    room=Room(self,size,code)
+                    room=Room(self,size,code,p.diagnostic)
                     self.rooms.add(room)
             elif code=='HOST':
                 while True:
                     code=f'{secrets.randbelow(10**6):06d}'
                     if not any(r.code==code for r in self.rooms): break
-                room=Room(self,size,code)
+                room=Room(self,size,code,p.diagnostic)
                 self.rooms.add(room)
             elif re.fullmatch('[0-9]{6}',code):
-                room=next((r for r in self.rooms if r.code==code and r.size==size and r.state=='lobby' and None in r.seats),None)
+                room=next((r for r in self.rooms if r.code==code and r.size==size and
+                           r.diagnostic==p.diagnostic and r.state=='lobby' and None in r.seats),None)
                 if not room:
                     p.send('ERROR','Check room code and mode')
                     return
@@ -300,7 +355,7 @@ class Relay:
         elif op=='LEAVE' and not args:
             if room: room.leave(p)
             p.send('LEFT')
-        elif room and room.state=='result' and op in ('I','END','READY','VOTE'):
+        elif room and room.state=='result' and op in ('I','END','TIE','READY','VOTE'):
             # A forfeit can cross in-flight controller packets.
             return
         elif room and op=='TEAM' and len(args)==1 and room.size==4:
@@ -324,8 +379,8 @@ class Relay:
                 room.broadcast('GO')
         elif room and op=='I' and len(args)==3:
             room.frame(p,int(args[0]),args[1],args[2])
-        elif room and op=='END':
-            room.score(p,args)
+        elif room and op in ('END','TIE'):
+            room.score(p,args,op=='TIE')
         else:
             raise ValueError('Bad command')
 
@@ -346,7 +401,13 @@ class Relay:
                 budget=min(160,budget+(now-previous)*(95 if p.room and p.room.state=='live' else 8))-1
                 previous=now
                 if budget<0: break
-                self.handle(p,m.data.decode('ascii'))
+                try:
+                    self.handle(p,m.data.decode('ascii'))
+                except UpdateRequired as exc:
+                    # Before authentication the writer has no queued frames.
+                    # Finish the refusal before cleanup cancels the writer.
+                    await asyncio.wait_for(ws.send_bytes(('ERROR '+str(exc)).encode()),3)
+                    break
         except (ValueError,TimeoutError,ConnectionError):
             pass
         finally:

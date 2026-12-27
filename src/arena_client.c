@@ -25,7 +25,7 @@ static struct {
     Frame frames[RING];
     unsigned read,write,next;
     char queue[RING][160],profile[592],preference[592];
-    bool closing,stopped,started,launched,go,done,pending;
+    bool closing,stopped,started,launched,go,done,pending,tie_pending;
     uint64_t hold,deadline,link_deadline,repeat;
     int32_t user;
     int expected;
@@ -45,6 +45,10 @@ static uint64_t micros(void) {
 
 static void screen(int page,const char *note) {
     if (page!=ARENA_RESULT) a.ui.native=0;
+    if (page==ARENA_LOBBY || page==ARENA_HOME || page==ARENA_CLOSED) {
+        a.ui.sudden=0;
+        a.tie_pending=false;
+    }
     a.ui.screen=page;
     a.ui.cursor=0;
     a.ui.leaving=0;
@@ -161,7 +165,7 @@ static bool message(char *s) {
         if (a.ui.screen!=ARENA_LOBBY || v->size!=(unsigned)a.ui.mode || v->seat>=v->size ||
             !valid_stage(v->stage) || n!=(int)v->size+4 || v->seat!=(unsigned)a.ui.seat) return false;
         for (unsigned i=0;i<v->size;i++) if (v->fighters[i]>=ARENA_ROSTER) return false;
-        a.go=a.done=false;
+        a.go=a.done=a.tie_pending=false;
         a.pending=true;
         a.next=0;
         a.deadline=0;
@@ -170,7 +174,19 @@ static bool message(char *s) {
         screen(ARENA_LOAD,"Loading the stage");
         return true;
     }
-    if (!strcmp(s,"GO") && a.ui.screen==ARENA_LOAD && a.launched && !a.done) {
+    if (!strcmp(s,"SUDDEN")) {
+        if (!a.tie_pending || !a.launched || a.done || !a.go) return false;
+        // Ordered transport guarantees all previous round packets arrived.
+        a.tie_pending=a.go=false;
+        a.next=0;
+        ++a.ui.sudden;
+        memset(a.frames,0,sizeof a.frames);
+        local_pad=0;
+        pthread_cond_broadcast(&changed);
+        return true;
+    }
+    if (!strcmp(s,"GO") && a.ui.screen==ARENA_LOAD && a.launched && !a.done &&
+        !a.go && !a.tie_pending) {
         a.go=true;
         screen(ARENA_PLAY,"");
         return true;
@@ -195,7 +211,7 @@ static bool message(char *s) {
     if (!strncmp(s,"RESULT ",7)) {
         unsigned previous=a.ui.stats.xp;
         char why[20]; int at;
-        if (!a.go || sscanf(s+7,"%d %19s%n",&a.ui.winner,why,&at)!=2 ||
+        if ((!a.go && !a.ui.sudden) || sscanf(s+7,"%d %19s%n",&a.ui.winner,why,&at)!=2 ||
             a.ui.winner<0 || a.ui.winner>2 || !stats(s+7+at,&a.ui.stats)) return false;
         a.ui.gained=a.ui.stats.xp>previous ? a.ui.stats.xp-previous : 0;
         if (strcmp(why,"complete") || a.ui.winner!=a.expected) a.ui.native=0;
@@ -225,7 +241,12 @@ static void *worker(void *arg) {
     pthread_mutex_unlock(&mutex);
     ws=arena_open();
     if (!ws) {pthread_mutex_lock(&mutex);failed("Could not connect to matchmaking.");goto cleanup;}
-    snprintf(line,sizeof line,"HELLO 1 %s %s",key,name);
+    const char *version="2";
+#if defined(MELEE_BENCH) || defined(MELEE_TIE_TEST)
+    extern int melee_test_sudden(void);
+    if (melee_test_sudden()) version="2T";
+#endif
+    snprintf(line,sizeof line,"HELLO %s %s %s",version,key,name);
     bool ok=arena_write(ws,line);
     memset(key,0,sizeof key);
     uint64_t next_ping=micros()+3000000;
@@ -453,7 +474,8 @@ static bool wait_ready(bool init,unsigned tick) {
 }
 bool arena_ready(void) {
     pthread_mutex_lock(&mutex);
-    if (!a.done) queue("READY");
+    while (a.tie_pending && !a.done && !a.closing) pthread_cond_wait(&changed,&mutex);
+    if (!a.done && !a.closing) queue("READY");
     bool ok=wait_ready(true,0);
     pthread_mutex_unlock(&mutex);
     return ok;
@@ -473,19 +495,28 @@ bool arena_exchange(unsigned tick,uint32_t digest,uint64_t pads[4]) {
     pthread_mutex_unlock(&mutex);
     return ok;
 }
-void arena_end(unsigned ticks,unsigned winner,const unsigned falls[4],const unsigned kos[4]) {
+static void report_round(unsigned ticks,unsigned winner,unsigned mask,const unsigned falls[4],const unsigned kos[4]) {
     char text[96];
-    int at=snprintf(text,sizeof text,"END %u %u",ticks,winner);
+    int at=winner==2 ? snprintf(text,sizeof text,"TIE %u",ticks)
+                     : snprintf(text,sizeof text,"END %u %u",ticks,winner);
     for (int k=0;k<2;k++) for (unsigned i=0;i<a.plan.size;i++)
         at+=snprintf(text+at,sizeof text-(size_t)at," %u",k?kos[i]:falls[i]);
     pthread_mutex_lock(&mutex);
-    if (!a.done) {
-        screen(ARENA_LOAD,"Confirming the result...");
+    if (!a.done && !a.closing && !a.tie_pending && a.ui.screen==ARENA_PLAY) {
+        a.tie_pending=winner==2;
+        if (a.tie_pending) snprintf(text+at,sizeof text-(size_t)at," %u",mask);
+        screen(ARENA_LOAD,a.tie_pending?"Sudden Death":"Confirming the result...");
         a.expected=(int)winner;
-        a.ui.native=winner<2;
+        a.ui.native=a.tie_pending ? 3 : 1;
         queue("%s",text);
     }
     pthread_mutex_unlock(&mutex);
+}
+void arena_end(unsigned ticks,unsigned winner,const unsigned falls[4],const unsigned kos[4]) {
+    report_round(ticks,winner,0,falls,kos);
+}
+void arena_tie(unsigned ticks,unsigned mask,const unsigned falls[4],const unsigned kos[4]) {
+    report_round(ticks,2,mask,falls,kos);
 }
 // Only a result acknowledged by the relay can enter the victory scene.
 // A new lobby, cancellation or disconnect always ends the presentation.

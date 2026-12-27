@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 static char pending[512], last_key[65];
-static unsigned sessions;
+static unsigned sessions,rounds;
 static uint32_t pixels[1920*1080];
 
 void *arena_open(void) { return pending; }
@@ -20,7 +20,7 @@ void arena_close(void *ws) { assert(ws==pending); }
 void arena_cancel(bool stop) { (void)stop; }
 bool arena_write(void *ws,const char *msg) {
     assert(ws==pending && !*pending);
-    if (!strncmp(msg,"HELLO 1 ",8)) {
+    if (!strncmp(msg,"HELLO 2 ",8)) {
         assert(strlen(msg)>73 && msg[72]==' ');
         if (sessions++) assert(!memcmp(last_key,msg+8,64));
         memcpy(last_key,msg+8,64);
@@ -29,13 +29,15 @@ bool arena_write(void *ws,const char *msg) {
         strcpy(pending,"ROOM 4 000000 2 12 2 31 8 32 4 0 41 0 1 0 0 0 1 42 1 3 5 3 2"
                        " 2 436c69656e74 11 2 6 2 -1 3 44 5 2 2 3 0");
     } else if (!strcmp(msg,"VOTE 2")) strcpy(pending,"BEGIN 4 2 777 8 0 1 11 5");
-    else if (!strcmp(msg,"READY")) strcpy(pending,"GO");
+    else if (!strcmp(msg,"READY")) { ++rounds; strcpy(pending,"GO"); }
     else if (!strncmp(msg,"I ",2)) {
         unsigned f;
         char pad[17];
-        assert(sscanf(msg,"I %u %16s",&f,pad)==2 && !strcmp(pad,"0100640000000000"));
+        assert(sscanf(msg,"I %u %16s",&f,pad)==2 && !strcmp(pad,rounds==1?"0100640000000000":"0000000000000000"));
         snprintf(pending,sizeof pending,"F %u 00000000000000000000000000000000%s0000000000000000",f,pad);
-    } else if (!strcmp(msg,"END 120 0 0 3 0 3 3 0 3 0"))
+    } else if (!strcmp(msg,"TIE 120 3 3 3 3 1 0 2 0 15") ||
+               !strcmp(msg,"TIE 12 1 1 1 1 0 0 0 0 15")) strcpy(pending,"SUDDEN");
+    else if (!strcmp(msg,"END 12 0 0 1 0 1 0 0 1 0"))
         strcpy(pending,"RESULT 0 complete 226 7 2 10 3 3 6 0 0");
     else if (!strcmp(msg,"PLAY 2 11 HOST")) strcpy(pending,"BEGIN 2 0 123 32 0 1");
     else if (!strcmp(msg,"PING")) strcpy(pending,"PONG 4");
@@ -127,8 +129,23 @@ int main(void) {
         assert(pads[2]==(i<ARENA_DELAY?0:0x0100640000000000ULL));
         assert(!pads[0] && !pads[1] && !pads[3]);
     }
-    unsigned falls[]={0,3,0,3},kos[]={3,0,3,0};
-    arena_end(120,0,falls,kos);
+    unsigned tied[]={3,3,3,3},ko[]={1,0,2,0};
+    for (int t=1;t<=2;t++) {
+        arena_tie(t==1?120:12,15,tied,ko);
+        v=show(ARENA_LOAD);
+        assert(v.native==3 && v.stats.xp==190);
+        assert(arena_ready());
+        v=show(ARENA_PLAY);
+        assert(!v.native && v.sudden==t && v.stats.xp==190 && !strcmp(v.code,"000000"));
+        for (unsigned i=0;i<12;i++) {
+            uint64_t pads[4];
+            assert(arena_exchange(i,0,pads));
+            assert(!pads[0] && !pads[1] && !pads[2] && !pads[3]);
+        }
+        for (int i=0;i<4;i++) {tied[i]=1;ko[i]=0;}
+    }
+    unsigned falls[]={0,1,0,1},kos[]={0,0,1,0};
+    arena_end(12,0,falls,kos);
     v=show(ARENA_RESULT);
     assert(v.stats.xp==226 && v.stats.kos==10 && v.seats[2].wins==7 && v.seats[2].level==3);
     assert(v.native==1 && v.gained==36);

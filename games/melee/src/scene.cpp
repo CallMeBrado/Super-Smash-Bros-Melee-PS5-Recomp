@@ -33,16 +33,28 @@ extern "C" void __wrap_fn_80380580(CPU *c)
 
 // Read the scene and match getters on the guest thread at GXCopyDisp.
 static std::atomic<uint64_t> sample{0xffff00000000ull};
+static std::atomic<unsigned> sudden_checks{0};
 extern "C" void __real_fn_8033DB4C(CPU *);
 extern "C" void __wrap_fn_8033DB4C(CPU *c)
 {
     uint64_t major=mem_r8(0x80479D30), minor=mem_r8(0x80479D33);
     bool fight=(major==3 && minor<0x80 && (minor&7)==1) ||
-               ((major==2 || major==0x1c) && minor==2) ||
+               (major==2 && (minor==2 || minor==3)) || (major==0x1c && minor==2) ||
                (major==0x18 && (minor==1 || minor==3));
     uint32_t frame=fight ? mem_r32(0x8046B6C4) : 0;
+    // Record the slots observed on one stock at 300% on the guest thread.
+    // The display thread only reads the resulting mask, never guest memory.
+    if (major==2 && minor==3) {
+        unsigned mask=0;
+        for (unsigned i=0;i<4;i++) {
+            const uint32_t p=0x80453080+i*0xe90;
+            if (mem_r8(p+0x8e)==1 && mem_r16(p+0x60+2*(mem_r8(p+12)&1))==300) mask|=1u<<i;
+        }
+        sudden_checks.store(mask,std::memory_order_relaxed);
+    } else sudden_checks.store(0,std::memory_order_relaxed);
     sample.store((major<<40)|(minor<<32)|frame,std::memory_order_relaxed);
     __real_fn_8033DB4C(c);
 }
 extern "C" uint64_t melee_scene(void) { return sample.load(std::memory_order_relaxed); }
+extern "C" unsigned melee_sudden_checks(void) { return sudden_checks.load(std::memory_order_relaxed); }
 #endif
