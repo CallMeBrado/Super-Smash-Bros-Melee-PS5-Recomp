@@ -6,8 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 
-/* One installation has a single writer. Never rotate either half of an
- * existing identity, even after a malformed or unreadable file. */
+/* One installation has a single writer. Only the first half is in use, as the
+ * installation ID. Never rotate either half of an existing identity, even
+ * after a malformed or unreadable file. */
 static inline bool report_identity(const char *path, uint8_t tokens[32])
 {
     FILE *f = fopen(path, "rb");

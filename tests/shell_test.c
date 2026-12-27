@@ -111,65 +111,63 @@ static void check_reports(const char *ini)
     Ui ui,saved;
     assert(remove(ini)==0);
     ui_init(&ui,ini);
-    assert(ui.anonymous_logs && !ui.screenshots);
+    assert(ui.anonymous_logs);
     ui.open=1;
     ui_press(&ui,L1);
-    ui_press(&ui,UP); ui_press(&ui,UP);
-    check_system_panel(&ui);
-    ui_press(&ui,X);
-    ui_init(&saved,ini);
-    assert(saved.anonymous_logs && saved.screenshots);
-    ui_press(&ui,UP); ui_press(&ui,UP);
+    // One reporting toggle. Close follows the texture upload directly.
+    for (int i=0;i<4;i++) ui_press(&ui,DOWN);
+    assert(ui.row==4);
+    ui_press(&ui,DOWN);
+    assert(ui.row==0);
+    ui_press(&ui,DOWN); ui_press(&ui,DOWN);
     check_system_panel(&ui);
     ui_press(&ui,LEFT);
     ui_init(&saved,ini);
-    assert(!saved.anonymous_logs && !saved.screenshots);
-    ui_press(&ui,DOWN); ui_press(&ui,DOWN);
-    ui_press(&ui,X); ui_press(&ui,LEFT);
-    assert(!ui.anonymous_logs && !ui.screenshots);
+    assert(!ui.anonymous_logs && !saved.anonymous_logs);
     check_system_panel(&ui);
-    ui_press(&ui,UP); ui_press(&ui,UP);
     ui_press(&ui,X);
     ui_init(&saved,ini);
-    assert(saved.anonymous_logs && !saved.screenshots);
+    assert(ui.anonymous_logs && saved.anonymous_logs);
+    char text[2048]={0};
+    FILE *file=fopen(ini,"r");
+    assert(file && fread(text,1,sizeof text-1,file) && feof(file) && !fclose(file));
+    assert(strstr(text,"\nanonymous_logs = 1\n") && !strstr(text,"game_screenshots"));
 
     // A failed write cannot turn sharing on. Opt-outs apply immediately.
     char invalid[512];
     snprintf(invalid,sizeof invalid,"%s/settings.ini",ini);
     ui.ini_path=invalid;
-    ui_press(&ui,DOWN); ui_press(&ui,DOWN);
-    ui_press(&ui,X);
-    assert(ui.save_failed && !ui.screenshots);
-    ui_press(&ui,UP); ui_press(&ui,UP);
     ui_press(&ui,X);
     assert(ui.save_failed && !ui.anonymous_logs);
     ui_press(&ui,X);
     assert(ui.save_failed && !ui.anonymous_logs);
 
-    static const struct { const char *data; int logs,shots; } cases[]={
-        {"game_screenshots=1\nanonymous_logs=1",1,1},
-        {"game_screenshots=1\nanonymous_logs=0\n",0,0},
-        {"game_screenshots=1\n",0,0},
-        {"anonymous_logs=2\ngame_screenshots=1\n",0,0},
-        {"anonymous_logs=1x\ngame_screenshots=1\n",0,0},
-        {"anonymous_logs=0\nanonymous_logs=1\ngame_screenshots=1\n",0,0},
-        {"anonymous_logs=1\ngame_screenshots=-1\n",1,0},
-        {"anonymous_logs=1\ngame_screenshots=1!\n",1,0},
-        {"anonymous_logs=1\ngame_screenshots=0\ngame_screenshots=1\n",1,0},
+    // The separate screenshot preference from older builds has no effect.
+    static const struct { const char *data; int logs; } cases[]={
+        {"anonymous_logs=1",1},
+        {"anonymous_logs=0\n",0},
+        {"render_height=480\n",0},
+        {"anonymous_logs=2\n",0},
+        {"anonymous_logs=1x\n",0},
+        {"anonymous_logs=-1\n",0},
+        {"anonymous_logs=0\nanonymous_logs=1\n",0},
+        {"anonymous_logs=1\ngame_screenshots=0\n",1},
+        {"game_screenshots=1\nanonymous_logs=0\n",0},
+        {"game_screenshots=1\n",0},
     };
     for (size_t i=0;i<sizeof cases/sizeof cases[0];i++) {
-        FILE *file=fopen(ini,"w");
+        file=fopen(ini,"w");
         assert(file && fputs(cases[i].data,file)>=0 && fclose(file)==0);
         ui_init(&saved,ini);
-        assert(saved.anonymous_logs==cases[i].logs && saved.screenshots==cases[i].shots);
+        assert(saved.anonymous_logs==cases[i].logs);
     }
     // Neither an embedded NUL nor a truncated line may hide trailing bytes.
     for (int padding=0;padding<=200;padding+=200) {
-        FILE *file=fopen(ini,"wb");
-        assert(file && fprintf(file,"anonymous_logs=1\ngame_screenshots=1%*c!",padding,padding ? ' ' : 0)>0);
+        file=fopen(ini,"wb");
+        assert(file && fprintf(file,"anonymous_logs=1\nvolume=50%*c!",padding,padding ? ' ' : 0)>0);
         assert(fclose(file)==0);
         ui_init(&saved,ini);
-        assert(!saved.anonymous_logs && !saved.screenshots);
+        assert(!saved.anonymous_logs);
     }
 }
 

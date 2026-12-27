@@ -13,10 +13,11 @@ enum {
     REPORT_HEIGHT = 270
 };
 
-/* Call before the first tick and shut down before changing titles. */
+/* Call before the first tick and shut down before changing titles. Every
+ * start after a shutdown is a new session under the same installation ID. */
 void reports_init(const char *directory);
 /* Display thread only. A shot is eligible only while the game is visible
- * and the player has enabled both settings. No file or network waits. */
+ * and anonymous logs are on. No file or network waits. */
 void reports_tick(bool enabled, bool shots, uint64_t now_us, unsigned fps,
                   unsigned height, unsigned pad_mask, uint32_t pc, int boot_status);
 int reports_status(void);

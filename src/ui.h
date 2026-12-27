@@ -7,7 +7,7 @@
 typedef struct {
     int open, render_height, target_fps, show_fps, show_debug;
     int widescreen, interpolation, anti_aliasing, sharpness;
-    int anonymous_logs, screenshots, report_status;
+    int anonymous_logs, report_status;
     int tab, row, save_failed, wait_release;
     uint32_t previous;
     uint64_t touch_start_us, repeat_us;

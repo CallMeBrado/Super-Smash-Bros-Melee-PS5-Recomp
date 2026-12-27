@@ -22,28 +22,43 @@ static void no_ticket(void)
 
 #ifdef GCF_HTTPS
 #include "https_post.h"
+#include "reports/identity.h"
 #include "reports/wire.h"
 #include <pthread.h>
 #include <stdatomic.h>
 
 static pthread_t display;
-static char id_path[128], log_path[128], stable[65];
+static char id_path[128], log_path[128], install[33], session[33], previous[33];
 static atomic_uint ingests, images, cancelled;
 static atomic_int response;
 static _Atomic(const char *) controls;
 enum { WAIT_FOR_CANCEL = -1 };
 
-static void check_identity(void)
+/* The saved file supplies the installation ID and never changes. A session ID
+ * lasts from reports_init to shutdown, and the file never holds it. */
+static void check_identity(const char *used)
 {
-    FILE *f = fopen(id_path, "rb");
-    unsigned char bytes[32];
-    assert(f && fread(bytes, 1, sizeof bytes, f) == sizeof bytes);
-    assert(fgetc(f) == EOF && !ferror(f) && !fclose(f));
-    char ids[65] = {0};
-    for (unsigned i = 0; i < sizeof bytes; ++i)
-        snprintf(ids + i * 2, 3, "%02x", bytes[i]);
-    if (!stable[0]) memcpy(stable, ids, sizeof ids);
-    assert(!strcmp(ids, stable) && memcmp(ids, ids + 32, 32));
+    static uint8_t first[32];
+    uint8_t bytes[32];
+    char ids[64];
+    assert(report_identity(id_path, bytes));
+    report_ids(ids, bytes);
+    if (!install[0]) {
+        memcpy(first, bytes, sizeof first);
+        memcpy(install, ids, 32);
+    }
+    assert(!memcmp(first, bytes, sizeof first));
+    if (!session[0]) memcpy(session, used, 32);
+    assert(strspn(session, "0123456789abcdef") == 32 && !memcmp(used, session, 32));
+    assert(memcmp(session, ids, 32) && memcmp(session, ids + 32, 32) && memcmp(session, previous, 32));
+}
+
+/* Every start must report a session the last one did not use. */
+static void launch(void)
+{
+    memcpy(previous, session, sizeof previous);
+    session[0] = 0;
+    reports_init(directory);
 }
 
 int https_post(const char *host, unsigned port, const char *path, const char *type,
@@ -51,15 +66,18 @@ int https_post(const char *host, unsigned port, const char *path, const char *ty
 {
     assert(!pthread_equal(display, pthread_self()));
     assert(!strcmp(host, REPORT_DEFAULT_SERVER) && port == 443 && cancel);
-    check_identity();
     const int code = response;
     const char *body = controls;
     char expected[256];
     if (!strcmp(path, "/api/v1/ingest")) {
         assert(!strcmp(type, "application/json") && length == strlen(data));
+        const char *used = strstr(data, "\"session\":\"");
+        assert(used);
+        check_identity(used + 11);
         snprintf(expected, sizeof expected, "{\"project\":\"" GCF_REPORT_PROJECT
                  "\",\"install\":\"%.32s\",\"session\":\"%.32s\",\"version\":\""
-                 GCF_REPORT_VERSION "\",\"platform\":\"PS5\"", stable, stable + 32);
+                 GCF_REPORT_VERSION "\",\"platform\":\"PS5\",\"firmware\":\"\",\"hardware\":\"\"",
+                 install, session);
         assert(!strncmp(data, expected, strlen(expected)));
         assert(strstr(data, "\"state\":\"in game\",\"detail\":\"120 fps, 2160p, 2 pads\""));
         assert(strstr(data, "\"log\":\"boot=2 pc=0x80004000 fps=120 render=2160p pads=2\\n\"}"));
@@ -67,7 +85,7 @@ int https_post(const char *host, unsigned port, const char *path, const char *ty
         ++ingests;
     } else {
         snprintf(expected, sizeof expected, "/api/v1/screenshot?project=" GCF_REPORT_PROJECT
-                 "&install=%.32s&session=%.32s&width=480&height=270&format=rgb24", stable, stable + 32);
+                 "&install=%.32s&session=%.32s&width=480&height=270&format=rgb24", install, session);
         assert(!strcmp(path, expected) && !strcmp(type, "application/octet-stream"));
         assert(length == 480 * 270 * 3);
         const unsigned char *rgb = data;
@@ -107,7 +125,7 @@ static void settle(uint64_t now, unsigned reports, int status)
 
 static void start(const char *config, int code)
 {
-    reports_init(directory);
+    launch();
     assert(reports_status() == REPORTS_OFF);
     ingests = images = cancelled = 0;
     controls = config;
@@ -236,9 +254,53 @@ static void failures(void)
     assert(!images);
 }
 
+/* Switching logs off and on continues the session. A relaunch does not. */
+static void sessions(void)
+{
+    char before[33];
+    start("{}", 200);
+    memcpy(before, session, sizeof before);
+    tick(20 * SEC, false, true, 2);
+    assert(reports_status() == REPORTS_OFF);
+    at(21 * SEC);
+    settle(26 * SEC, 2, REPORTS_DELIVERED);
+    assert(!strcmp(before, session));
+    reports_shutdown();
+    start("{}", 200);
+    assert(strcmp(before, session));
+    reports_shutdown();
+}
+
+static void console(void)
+{
+    ReportConsole c;
+    report_describe(&c, " 7.20 ", 0x07200001, "100-000000575   ");
+    assert(!strcmp(c.firmware, "7.20") && !strcmp(c.hardware, "soc 100-000000575"));
+    const ReportSample s = {UINT32_MAX, UINT32_MAX, UINT32_MAX, 15, UINT32_MAX, INT32_MIN};
+    const uint8_t ids[32] = {0};
+    char body[768];
+    assert(report_json(body, sizeof body, s, ids, &c));
+    assert(strstr(body, "\"firmware\":\"7.20\",\"hardware\":\"soc 100-000000575\",\"state\":\"stopped\""));
+    report_describe(&c, "  ", 0x07200001, "");
+    assert(!strcmp(c.firmware, "7.20") && !c.hardware[0]);
+    report_describe(&c, "", 0, " ");
+    assert(!c.firmware[0] && !c.hardware[0]);
+    report_describe(&c, "a\"\\\n\x80", 0, "b\",\"x\":\"");
+    assert(!strcmp(c.firmware, "a????") && !strcmp(c.hardware, "soc b?,?x?:?"));
+    /* The longest console and project names still fit in the report buffer. */
+    char longest[101] = {0};
+    memset(longest, 'x', 100);
+    report_describe(&c, longest, 0, longest);
+    assert(strlen(c.firmware) == 31 && strlen(c.hardware) == 67);
+    size_t size = report_json(body, sizeof body, s, ids, &c);
+    assert(size && size + 40 - strlen(GCF_REPORT_PROJECT) + 10 - strlen(GCF_REPORT_VERSION) < sizeof body);
+    report_console(&c);
+    assert(!c.firmware[0] && !c.hardware[0]);
+}
+
 static void cancellation(void)
 {
-    reports_init(directory);
+    launch();
     ingests = images = cancelled = 0;
     response = WAIT_FOR_CANCEL;
     at(0);
@@ -268,7 +330,7 @@ static void cancellation(void)
 
 static void damaged_identity(void)
 {
-    reports_init(directory);
+    launch();
     FILE *f = fopen(id_path, "wb");
     assert(f && fputs("short", f) >= 0 && !fclose(f));
     ingests = 0;
@@ -302,6 +364,8 @@ int main(void)
     defaults();
     cadence();
     failures();
+    sessions();
+    console();
     cancellation();
     damaged_identity();
     assert(!unlink(id_path) && !unlink(log_path));

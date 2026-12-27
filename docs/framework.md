@@ -23,7 +23,7 @@ python -B build.py verify pulse
 
 The build runs locally and never contacts your console. Before installing Pulse on a homebrew-capable PS5, check that its example ID `PPSA98991` is unused. On first launch, open the address shown on the TV from a trusted device on the same LAN, enter the six-digit code and select `pulse.iso`. The upload server stops when setup finishes. Future launches skip setup when the disc matches.
 
-New PS5 installations send periodic performance reports to [Player Logs](reporting.md). Screenshot sharing starts off. In **System**, switch off **Send anonymous logs** to stop all reporting.
+New PS5 installations send periodic performance reports and game screenshots to [Player Logs](reporting.md). In **System**, switch off **Send anonymous logs** to stop both.
 
 Hold the touchpad for one second to open settings. Use L1/R1 to change tabs, the D-pad to navigate, Cross to select and Circle to close.
 
@@ -49,7 +49,7 @@ Use a unique ID and a symbol map made for that exact disc revision. You can omit
 | Storage | Per-title settings and per-user memory card with a backup on successful reopen |
 | Textures | Optional Dolphin-style ZIPs with supported PNG and DDS textures, background decoding and incremental uploads |
 | Diagnostics | Local FPS counter and debug overlay with guest frames, retrace rate, output rate, audio and connected pads |
-| [Player Logs](reporting.md) | Verified HTTPS reports, stable installation and session IDs per title, delivery status and optional game-only screenshots |
+| [Player Logs](reporting.md) | Verified HTTPS reports and game-only screenshots under one switch, console model and firmware, a stable installation ID per title, a new session for each launch and delivery status |
 
 The default is 480p with a 60 Hz display cap. A 120 Hz output cap does **not** create extra simulation steps or interpolated frames. True widescreen, frame interpolation, game-specific prompts, online play and compatibility fixes require work in the individual port. Live View is excluded.
 

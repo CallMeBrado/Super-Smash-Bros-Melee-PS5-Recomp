@@ -186,7 +186,7 @@ static void report_frame(uint64_t now)
 #ifdef MELEE_ONLINE
                !arena_active() &&
 #endif
-               app.ui.anonymous_logs && app.ui.screenshots && !app.ui.open &&
+               app.ui.anonymous_logs && !app.ui.open &&
                !app.pack_setup && state==2 && app.booted;
 #ifndef GCF_OPENGL
     allow=false;

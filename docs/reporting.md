@@ -2,27 +2,33 @@
 
 The PS5 build uses the [Player Logs dashboard](https://logs.callmebrado.xyz/) and the same ingest and screenshot formats as Double Dash. Hold the touchpad for one second, then press L1 to open **System**. This tab also shows the latest delivery result.
 
-| System setting | Fresh install | Sent to the maintainer |
-| --- | --- | --- |
-| Send anonymous logs | On | Boot status, game FPS, render height, connected pad count, DOL entry address, elapsed seconds, title key, version, platform and random installation/session IDs |
-| Share game screenshots | Off | A 480×270 image of the rendered game. Text and names drawn by the game can appear |
+**Send anonymous logs** covers everything below. It is **on by default** for a fresh install.
 
-Turning off logs stops both features and clears the screenshot preference. To resume screenshots, enable both settings. Disabling a feature cancels pending work. Data already in transit may have reached the server. The game does not expose a remote capture command or Live View.
+| While it is on | Sent to the maintainer |
+| --- | --- |
+| Performance reports | Boot status, game FPS, render height, connected pad count, DOL entry address, elapsed seconds, title key, version, platform, console model, system software version and random installation/session IDs |
+| Game screenshots | A 480×270 image of the rendered game. Text and names drawn by the game can appear |
+
+Turning it off stops both and cancels pending work. Data already in transit may have reached the server. The game does not expose a remote capture command or Live View.
+
+Earlier builds had a separate **Share game screenshots** setting that started off. Its saved `game_screenshots` value is ignored, so an installation with logs on starts sending screenshots after updating.
 
 ## Data and timing
 
 - The first report is due five seconds after reporting starts. Later reports default to every 60 seconds. The dashboard can change that interval to 5–900 seconds.
-- An enabled screenshot is due after ten seconds and a successful report. The default interval is 300 seconds. A dashboard value of zero suppresses screenshots. Values from 15 to 3,600 seconds adjust the interval. The server cannot enable image sharing.
-- The renderer samples the game texture before compositing the port UI. It skips setup, the settings menu and error screens. Each readback expires after two seconds. One worker handles network I/O and sends the top-down RGB24 image. The collector stores a PNG.
-- The report contains one line generated from the performance fields. It excludes arbitrary log files, save contents, PS5 account names, hardware serial numbers, audio and system UI. The network endpoint can see the source IP. The stable IDs let the dashboard link reports from this installation.
+- The first screenshot is due after ten seconds and a successful report. The default interval is 300 seconds. A dashboard value of zero suppresses screenshots. Values from 15 to 3,600 seconds adjust the interval. The server cannot turn reporting on.
+- The renderer samples the game texture before compositing the port UI. It skips setup, the settings menu, error screens and [Online Play](../online/README.md). Each readback expires after two seconds. One worker handles network I/O and sends the top-down RGB24 image. The collector stores a PNG.
+- The console model is the part number of the processor, which tells a PS5, PS5 Slim and PS5 Pro apart. Every console of the same model and firmware sends the same values. A value the console does not provide is sent empty.
+- The report contains one line generated from the performance fields. It excludes arbitrary log files, save contents, PS5 account names, hardware serial numbers, audio and system UI. The network endpoint can see the source IP. The stable installation ID lets the dashboard link reports from this installation.
 - The PS5 client uses verified HTTPS to `logs.callmebrado.xyz`. It posts to `/api/v1/ingest` and `/api/v1/screenshot`. Redirects are ignored. The PS5 runtime uses Cloudflare DNS to resolve the host.
 
 ## Storage and controls
 
 `/data/gcf-<lowercase-title-id>/` holds the settings and two reporting files. These apply to the title installation across local users. Memory cards remain separate for each local PS5 user.
 
-- `port-settings.ini` stores `anonymous_logs` and `game_screenshots`. Set both to `0` before launch to keep reporting off. An existing file with no reporting keys leaves both off. Invalid sharing preferences fail closed.
-- `report-id.bin` contains two random 128-bit values. They stay the same across relaunches, updates and changes to the reporting switches. Removing this file with the title closed starts a new history. A malformed identity stops delivery until repaired.
+- `port-settings.ini` stores `anonymous_logs`. Set it to `0` before launch to keep reporting off. An existing file without that key leaves reporting off. An invalid value fails closed.
+- `report-id.bin` holds the random 128-bit installation ID, which stays the same across relaunches, updates and changes to the reporting switch. Removing this file with the title closed starts a new history. A malformed identity stops delivery until repaired. The second half of the file is an unused random value kept for compatibility.
+- Every launch creates a new session ID in memory, so earlier sessions keep their own status, logs and screenshots on the dashboard. Switching reports off and on during a launch continues its session. Earlier builds reused one session, so each launch replaced the last.
 - `delivery.log` shows the last attempt. `Report HTTPS 200` or `Screenshot HTTPS 200` confirms acceptance. A zero status indicates transport failure. If the server returns 400, check the project key against the allowlist.
 
 ## New games

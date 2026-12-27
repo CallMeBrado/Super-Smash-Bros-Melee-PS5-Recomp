@@ -30,6 +30,6 @@ root=Path('build/check/reports')
 with tempfile.TemporaryDirectory(dir=root) as tmp:
     folder=Path(tmp)
     (folder/'game.iso').write_bytes(Path('build/pulse/pulse.iso').read_bytes())
-    (folder/'port-settings.ini').write_text('anonymous_logs = 1\ngame_screenshots = 1\nfps_counter = 1\ndebug_info = 1\n')
+    (folder/'port-settings.ini').write_text('anonymous_logs = 1\nfps_counter = 1\ndebug_info = 1\n')
     subprocess.run([root/'app', folder, root/'pulse.rgb'], check=True, timeout=40)
 PY

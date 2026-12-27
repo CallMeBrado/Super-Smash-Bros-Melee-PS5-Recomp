@@ -25,7 +25,7 @@ enum {
     PAD_CROSS = 0x4000, PAD_SQUARE = 0x8000, PAD_TOUCH = 0x100000
 };
 enum { CAP, RESOLUTION, WIDESCREEN, INTERPOLATION, ANTI_ALIASING, SHARPNESS, TEXTURES, COUNTER, DEBUG_INFO,
-       LOGS, UPLOAD, SHOTS, ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
+       LOGS, UPLOAD, ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, VOLUME, DEAD_ZONE, RESPONSE,
        ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU };
 enum { GRAPHICS, PICTURE, GAMEPLAY, CONTROLS, SYSTEM };
 static const int graphics_rows[] = {CAP, RESOLUTION,
@@ -39,7 +39,7 @@ static const int graphics_rows[] = {CAP, RESOLUTION,
 static const int picture_rows[] = {ANISOTROPY, BRIGHTNESS, CONTRAST, SATURATION, CLOSE_MENU};
 static const int gameplay_rows[] = {VOLUME, DEAD_ZONE, RESPONSE, CLOSE_MENU};
 static const int control_rows[] = {ACTION, ASSIGN, SWAP, RIGHT_DEAD, TRIGGER, RESTORE, CLOSE_MENU};
-static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, SHOTS, CLOSE_MENU};
+static const int system_rows[] = {COUNTER, DEBUG_INFO, LOGS, UPLOAD, CLOSE_MENU};
 static const int *const rows[] = {graphics_rows,picture_rows,gameplay_rows,control_rows,system_rows};
 static const char *const tabs[] = {"Graphics","Picture","Play","Controls","System"};
 static const char *const actions[BIND_COUNT]={"A","B","X","Y","Z","L","R","Start",
@@ -67,7 +67,7 @@ static int find_value(const int *values, int count, int n)
 void ui_init(Ui *ui, const char *ini_path)
 {
     *ui=(Ui){.ini_path=ini_path, .show_fps=1, .target_fps=60, .render_height=480,
-             .anonymous_logs=1, .screenshots=0, .hd_textures=1,
+             .anonymous_logs=1, .hd_textures=1,
              .picture={100,100,100}, .anisotropy=1, .max_anisotropy=1,
              .volume=100, .dead_zone=15, .sensitivity=100, .tune={.right_dead=15,.trigger=234}};
 #ifdef MELEE_WIDESCREEN
@@ -86,8 +86,8 @@ void ui_init(Ui *ui, const char *ini_path)
         return;
     }
     /* Existing settings must explicitly enable uploads. A missing, corrupt
-       or duplicate preference cannot grant permission to share images. */
-    int logs_seen=0, shots_seen=0, bad_file=0;
+       or duplicate preference cannot turn on reports or screenshots. */
+    int logs_seen=0, bad_file=0;
     ui->anonymous_logs=0;
     for (;;) {
         char line[160];
@@ -105,11 +105,6 @@ void ui_init(Ui *ui, const char *ini_path)
         if (!strcmp(key,"anonymous_logs")) {
             ui->anonymous_logs=!logs_seen && fields==2 && !strcmp(digits,"1");
             logs_seen=1;
-            continue;
-        }
-        if (!strcmp(key,"game_screenshots")) {
-            ui->screenshots=!shots_seen && fields==2 && !strcmp(digits,"1");
-            shots_seen=1;
             continue;
         }
         if (fields!=2) continue;
@@ -149,7 +144,6 @@ void ui_init(Ui *ui, const char *ini_path)
     }
     if (ferror(file)) bad_file=1;
     if (fclose(file) || bad_file) ui->anonymous_logs=0;
-    if (!ui->anonymous_logs) ui->screenshots=0;
     if (ui->target_fps!=120) ui->interpolation=0;
     unsigned used=0;
     for (int i=0;i<BIND_COUNT;i++) {
@@ -174,14 +168,14 @@ static int save_settings(const Ui *ui)
         "anisotropy = %d\nbrightness = %d\ncontrast = %d\nsaturation = %d\n"
         "volume = %d\ndead_zone = %d\nsensitivity = %d\nhd_textures = %d\n"
         "right_dead = %d\ntrigger = %d\nswap_sticks = %d\n"
-        "# Set anonymous_logs to 0 to stop reports and screenshot sharing.\n"
-        "anonymous_logs = %d\ngame_screenshots = %d\n",
+        "# anonymous_logs: 1 sends anonymous performance data and game screenshots, 0 sends nothing.\n"
+        "anonymous_logs = %d\n",
         ui->target_fps, ui->render_height, ui->anti_aliasing, ui->sharpness,
         ui->show_fps, ui->show_debug, ui->anisotropy,
         ui->picture.brightness, ui->picture.contrast, ui->picture.saturation,
         ui->volume, ui->dead_zone, ui->sensitivity, ui->hd_textures,
         t->right_dead, t->trigger, t->swap_sticks,
-        ui->anonymous_logs, ui->anonymous_logs && ui->screenshots);
+        ui->anonymous_logs);
 #ifdef MELEE_WIDESCREEN
     if (fprintf(file,"widescreen = %d\n",ui->widescreen)<0) written=-1;
 #endif
@@ -242,14 +236,7 @@ static void change(Ui *ui, int row, int step)
     case TEXTURES: ui->hd_textures = !ui->hd_textures; break;
     case COUNTER: ui->show_fps = !ui->show_fps; break;
     case DEBUG_INFO: ui->show_debug = !ui->show_debug; break;
-    case LOGS:
-        ui->anonymous_logs=!ui->anonymous_logs;
-        ui->screenshots=0;
-        break;
-    case SHOTS:
-        if (!ui->anonymous_logs) return;
-        ui->screenshots=!ui->screenshots;
-        break;
+    case LOGS: ui->anonymous_logs = !ui->anonymous_logs; break;
     case ANISOTROPY: {
         int limit=ui->max_anisotropy;
         if (limit<2) return;
@@ -268,10 +255,7 @@ static void change(Ui *ui, int row, int step)
     default: return;
     }
     ui->save_failed = !save_settings(ui);
-    if (ui->save_failed) {
-        if (row==LOGS) ui->anonymous_logs=0;
-        if (row==SHOTS) ui->screenshots=0;
-    }
+    if (ui->save_failed && row==LOGS) ui->anonymous_logs=0;
 }
 
 int ui_input(Ui *ui, uint32_t buttons, uint64_t now_us)
@@ -527,7 +511,6 @@ static const char *value_text(const Ui *ui, int row, char *s, size_t len)
     case COUNTER: return ui->show_fps ? "On" : "Off";
     case DEBUG_INFO: return ui->show_debug ? "On" : "Off";
     case LOGS: return ui->anonymous_logs ? "On" : "Off";
-    case SHOTS: return ui->anonymous_logs && ui->screenshots ? "On" : "Off";
     default: return "";
     }
 }
@@ -567,7 +550,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
     enum { LEFT = 480, TOP = 200, W = 960, H = 680, X = LEFT + 36, ROW_W = W - 72 };
     static const char *const names[] = {
         "Display cap", "Render resolution", "Widescreen", "Frame interpolation", "Anti-aliasing", "Sharpness", "HD textures",
-        "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack", "Share game screenshots",
+        "FPS counter", "Debug info", "Send anonymous logs", "Upload texture pack",
         "Anisotropic filtering", "Brightness", "Contrast", "Saturation",
         "Master volume", "Left stick dead zone", "Stick sensitivity",
         "GameCube button", "Assigned button", "Swap sticks", "Right stick dead zone", "Trigger threshold", "Default layout"
@@ -605,9 +588,7 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         int mid = y + row_h / 2;
         if (ui->row == i) rounded(c, X - 5, y - 5, ROW_W + 10, row_h + 10, 15, highlight);
         rounded(c, X, y, ROW_W, row_h, 10, 0xfff7f8fa);
-        int disabled=row==SHOTS && !ui->anonymous_logs;
-        uint32_t fg=disabled ? 0xff676b76 : ink;
-        label(c, X + 22, mid + 9, 25, fg, names[row]);
+        label(c, X + 22, mid + 9, 25, ink, names[row]);
         int vx = X + ROW_W - 266;
         rounded(c, vx, y + inset, 252, row_h - 2 * inset, 8, value_bg);
         char value[24];
@@ -616,8 +597,8 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
             int r=ps_min(18,row_h/2-inset);
             if (assigned>=8 && assigned<=11) ps_shoulder(c,vx+126,mid,physical[assigned]);
             else ps_icon(c,vx+126,mid,r,assigned);
-        } else center(c, vx + 126, mid + 8, 23, fg, value_text(ui, row, value, sizeof value));
-        if (ui->row == i && !disabled && row != UPLOAD && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
+        } else center(c, vx + 126, mid + 8, 23, ink, value_text(ui, row, value, sizeof value));
+        if (ui->row == i && row != UPLOAD && row!=ASSIGN && row!=RESTORE && (row != TEXTURES || ui->pack_installed) &&
             (row!=ANISOTROPY || ui->max_anisotropy>1)) {
             center(c, vx + 20, mid + 8, 23, ink, "<");
             center(c, vx + 232, mid + 8, 23, ink, ">");
@@ -667,10 +648,9 @@ static UiRect menu(Canvas c, const Ui *ui, const UiStats *stats)
         const char *help=selected==UPLOAD ? "Select to upload a texture ZIP. Restart to apply."
             : selected==COUNTER ? "Counts game and interpolated frames. Repeated frames are excluded."
             : selected==DEBUG_INFO ? "Displays frame rates, render size, audio level and connected controllers."
-            : selected==LOGS ? "Sends performance data to the maintainer. Off also stops screenshot sharing."
-            : selected==SHOTS && !ui->anonymous_logs ? "Turn on anonymous logs first. Shared images may include player names."
-            : selected==SHOTS ? "Sends periodic game images to the maintainer. Images may include player names."
-            : "Return to the game.";
+            : selected!=LOGS ? "Return to the game."
+            : ui->anonymous_logs ? "Shares performance data and periodic game screenshots. Off stops both."
+            : "Reporting is off. No performance data or screenshots are sent.";
         snprintf(status,sizeof status,"%s     Reports     %s",GCF_DISC_ID,delivery(ui));
         center(c,WIDTH/2,TOP+481,21,band,status);
         center(c,WIDTH/2,TOP+509,19,ink,help);

@@ -50,24 +50,39 @@ static void result(const char *step, int code)
     }
 }
 
+/* The saved installation ID, then a session ID for this launch only. The
+ * collector keeps one entry per session, so reusing one would overwrite the
+ * previous launch and push out its screenshots. The second half of the saved
+ * file was once a permanent session ID and is ignored. Every image must use
+ * the same two IDs as its accepted ingest. */
+static uint8_t tokens[32];
+static ReportConsole console;
+static bool identified;
+
+static bool load_ids(void)
+{
+    if (identified) return true;
+    identified=report_identity(identity,tokens) && random_bytes(tokens+16,16);
+    if (identified) report_console(&console);
+    return identified;
+}
+
 static void post(void)
 {
-    /* Every image must use the same two IDs as its accepted ingest. */
-    static uint8_t tokens[32];
-    char body[512], path[256], reply[4096]={0};
+    char body[768], path[256], reply[4096]={0};
     const char *type;
     const void *data;
     size_t size;
     job.ok=job.configured=false;
     if (job.kind==REPORT) {
-        if (!report_identity(identity,tokens)) {
+        if (!load_ids()) {
             result("Identity error",errno);
             return;
         }
         strcpy(path,"/api/v1/ingest");
         type="application/json";
         data=body;
-        size=report_json(body,sizeof body,job.sample,tokens);
+        size=report_json(body,sizeof body,job.sample,tokens,&console);
     } else {
         char ids[64];
         report_ids(ids,tokens);
@@ -166,7 +181,7 @@ void reports_shutdown(void)
         pthread_cond_signal(&wake);
         pthread_mutex_unlock(&lock);
         pthread_join(thread,NULL);
-        started=closing=queued=false;
+        started=closing=queued=identified=false;
         busy=false;
     }
     job.kind=IDLE;
