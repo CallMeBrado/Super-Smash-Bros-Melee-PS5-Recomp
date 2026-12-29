@@ -19,10 +19,10 @@ are unsupported.
 
 ## Screenshots
 
-| [![Four fighters scramble for coins on Fountain of Dreams](https://github.com/user-attachments/assets/683cc159-1afd-4766-9426-22fc58633a58)](https://github.com/user-attachments/assets/683cc159-1afd-4766-9426-22fc58633a58) | [![A four-fighter battle across the dock and the swimming turtle on Great Bay](https://github.com/user-attachments/assets/720be7a8-f770-482f-af32-6edf3dfbca64)](https://github.com/user-attachments/assets/720be7a8-f770-482f-af32-6edf3dfbca64) |
+| ![Four fighters scramble for coins on Fountain of Dreams](https://github.com/user-attachments/assets/683cc159-1afd-4766-9426-22fc58633a58) | ![A four-fighter battle across the dock and the swimming turtle on Great Bay](https://github.com/user-attachments/assets/720be7a8-f770-482f-af32-6edf3dfbca64) |
 | :---: | :---: |
 | **Fountain of Dreams** | **Great Bay in widescreen** |
-| [![Four fighters at 300% as Sudden Death begins on Dream Land](https://github.com/user-attachments/assets/68dd1852-821d-4e99-83e5-d50fbe4eeb2a)](https://github.com/user-attachments/assets/68dd1852-821d-4e99-83e5-d50fbe4eeb2a) | [![Fox and Marth begin their team victory animation](https://github.com/user-attachments/assets/21ffc1cb-05bc-4d23-8801-541b61a9091f)](https://github.com/user-attachments/assets/21ffc1cb-05bc-4d23-8801-541b61a9091f) |
+| ![Four fighters at 300% as Sudden Death begins on Dream Land](https://github.com/user-attachments/assets/68dd1852-821d-4e99-83e5-d50fbe4eeb2a) | ![Fox and Marth begin their team victory animation](https://github.com/user-attachments/assets/21ffc1cb-05bc-4d23-8801-541b61a9091f) |
 | **Online Sudden Death** | **Doubles victory** |
 
 Captured on PS5. These 480×270 previews show the game without the port overlays.
