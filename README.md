@@ -15,7 +15,7 @@ are unsupported.
 > game screenshots. It also lets the maintainer watch gameplay through Live View
 > without an on-screen indicator. [How to turn it off before first launch](#reporting-and-live-view).
 
-[**Download v1.0.0 for PS5**](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/download/v1.0.0/PPSA98994-1.0.0.zip) · [Release notes](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/tag/v1.0.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/download/v1.0.0/SHA256SUMS)
+[**Download v1.0.0 for PS5**](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/download/v1.0.0/PPSA98994-1.0.0.zip) · [Release notes](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/tag/v1.0.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/download/v1.0.0/SHA256SUMS) · [Buy Me a Coffee](https://buymeacoffee.com/callmebrado)
 
 ## Screenshots
 
