@@ -15,6 +15,8 @@ are unsupported.
 > game screenshots. It also lets the maintainer watch gameplay through Live View
 > without an on-screen indicator. [How to turn it off before first launch](#reporting-and-live-view).
 
+[**Download v1.0.0 for PS5**](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/download/v1.0.0/PPSA98994-1.0.0.zip) · [Release notes](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/tag/v1.0.0) · [SHA-256 checksum](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases/download/v1.0.0/SHA256SUMS)
+
 ## Screenshots
 
 | [![Four fighters scramble for coins on Fountain of Dreams](https://github.com/user-attachments/assets/683cc159-1afd-4766-9426-22fc58633a58)](https://github.com/user-attachments/assets/683cc159-1afd-4766-9426-22fc58633a58) | [![A four-fighter battle across the dock and the swimming turtle on Great Bay](https://github.com/user-attachments/assets/720be7a8-f770-482f-af32-6edf3dfbca64)](https://github.com/user-attachments/assets/720be7a8-f770-482f-af32-6edf3dfbca64) |
@@ -139,7 +141,7 @@ Each registered PS5 user has a folder under `profiles/` inside the data folder.
 
 **System → Updates** checks for releases and shows release notes. It does
 not install updates. Use the [GitHub Releases page](https://github.com/CallMeBrado/Super-Smash-Bros-Melee-PS5-Recomp/releases)
-for packaged builds when available.
+for packaged builds.
 
 ## Reporting and Live View
 
