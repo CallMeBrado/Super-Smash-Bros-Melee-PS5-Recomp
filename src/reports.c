@@ -19,8 +19,8 @@ const ReportUpdate *reports_update(void) { return &update; }
 
 #define SECOND UINT64_C(1000000)
 enum Kind { IDLE, REPORT, SCREENSHOT, RELEASE, POLL, LIVE_FRAME };
-enum { POLL_SECONDS = 5, LIVE_REPORT_SECONDS = 3, LIVE_HOLD_SECONDS = 20 };
-static char identity[544], delivery[544];
+enum { POLL_SECONDS = 5, URGENT_SECONDS = 15, LIVE_REPORT_SECONDS = 3, LIVE_HOLD_SECONDS = 20 };
+static char identity[544], delivery[544], crash[544];
 /* One picture can be read back while the other is being sent. */
 static unsigned char frames[2][REPORT_LIVE_WIDTH * REPORT_LIVE_HEIGHT * 3];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -56,6 +56,20 @@ static struct Schedule {
 } schedule;
 static unsigned sequence;
 
+/* Display thread only. */
+static ReportDiagnostics diag;
+static struct { unsigned frames, target; char stage[sizeof diag.stage]; } game;
+static bool discarded; /* a crash report from when the logs were still on */
+
+/* What a crash report needs, readable from the thread that crashes. */
+static struct {
+    pthread_mutex_t lock;
+    bool on, saved, checked;
+    ReportSample sample;
+    char message[sizeof diag.issue];
+} last = {.lock=PTHREAD_MUTEX_INITIALIZER};
+static _Atomic bool noted;
+
 /* A server repeats a notice in every reply while it lasts. Show it once. */
 static struct {
     ReportNotice next;
@@ -89,6 +103,63 @@ static bool load_ids(void)
     return identified;
 }
 
+static bool identify(void)
+{
+    pthread_mutex_lock(&last.lock);
+    const bool ok=load_ids();
+    pthread_mutex_unlock(&last.lock);
+    return ok;
+}
+
+void reports_fatal(const char *message)
+{
+    static char body[REPORT_BODY];
+    static ReportSample sample;
+    char temp[sizeof crash+4];
+    pthread_mutex_lock(&last.lock);
+    if (last.on && *crash) {
+        report_plain(last.message,sizeof last.message,message);
+        noted=true;
+        sample=last.sample;
+        sample.crashed=true;
+        report_error(&sample.diag,last.message);
+        const size_t size=load_ids() ? report_json(body,sizeof body,&sample,tokens,&console) : 0;
+        snprintf(temp,sizeof temp,"%s.tmp",crash);
+        FILE *f=size ? fopen(temp,"wb") : NULL;
+        if (f) {
+            const bool ok=fwrite(body,1,size,f)==size;
+            if (fclose(f)==0 && ok && rename(temp,crash)==0) last.saved=true;
+            else remove(temp);
+        }
+    }
+    pthread_mutex_unlock(&last.lock);
+}
+
+/* The last run ended with a crash. Its report goes out before the first one
+ * of this run, and stays for the next start if the server is away. */
+static void send_crash(void)
+{
+    static char body[REPORT_BODY];
+    char reply[256];
+    pthread_mutex_lock(&last.lock);
+    const bool skip=last.checked || last.saved;
+    last.checked=true;
+    pthread_mutex_unlock(&last.lock);
+    if (skip) return;
+    FILE *f=fopen(crash,"rb");
+    if (!f) return;
+    const size_t size=fread(body,1,sizeof body,f);
+    const bool whole=size && size<sizeof body && !ferror(f) && !memchr(body,0,size) && body[size-1]=='}';
+    fclose(f);
+    int code=400;
+    if (whole) {
+        body[size]=0;
+        code=https_post(REPORT_DEFAULT_SERVER,443,"/api/v1/ingest","application/json",
+                        body,size,reply,sizeof reply,&cancel);
+    }
+    if ((code>=200 && code<300) || code==400) remove(crash);
+}
+
 static void read_release(int code, const char *reply)
 {
     ReportUpdate *u=&job.update;
@@ -120,7 +191,7 @@ static void post(void)
 {
     static unsigned char jpeg[sizeof frames[0]/2];
     static char reply[8192]; /* release notes can fill several KiB */
-    char body[768], path[256];
+    char body[REPORT_BODY], path[256];
     const char *type;
     const void *data;
     size_t size;
@@ -135,14 +206,16 @@ static void post(void)
         return;
     }
     if (job.kind==REPORT) {
-        if (!load_ids()) {
+        if (!identify()) {
             result("Identity error",errno);
             return;
         }
+        send_crash();
+        if (cancel) return;
         strcpy(path,"/api/v1/ingest");
         type="application/json";
         data=body;
-        size=report_json(body,sizeof body,job.sample,tokens,&console);
+        size=report_json(body,sizeof body,&job.sample,tokens,&console);
     } else if (job.kind==POLL) {
         char ids[64];
         report_ids(ids,tokens);
@@ -256,6 +329,7 @@ static void complete(void)
     if (job.kind!=REPORT) return;
     receive_notice();
     schedule.accepted=job.ok;
+    if (job.ok) report_alerts_sent(&diag,job.sample.diag.used);
     if (!job.configured) return;
     ReportControl cfg=job.cfg;
     if (cfg.interval>=5 && cfg.interval<=900) {
@@ -273,6 +347,10 @@ static void disable(void)
 {
     cancel=true;
     schedule=(struct Schedule){0};
+    diag=(ReportDiagnostics){0};
+    pthread_mutex_lock(&last.lock);
+    last.on=false;
+    pthread_mutex_unlock(&last.lock);
     status=REPORTS_OFF;
     update.state=UPDATE_OFF;
     notices.next.id=0;
@@ -325,6 +403,30 @@ static void send_picture(void)
     enqueue(schedule.picture);
 }
 
+void reports_game(unsigned frames, unsigned target, const char *stage)
+{
+    game.frames=frames;
+    game.target=target;
+    snprintf(game.stage,sizeof game.stage,"%s",stage);
+}
+
+void reports_problem(const char *message) { report_error(&diag,message); }
+
+/* Runs on every displayed frame. Skip a turn rather than wait for the disk. */
+static void share_sample(ReportSample sample)
+{
+    if (pthread_mutex_trylock(&last.lock)) return;
+    last.on=true;
+    if (noted) {
+        /* The runtime recorded a fatal error and the game still runs. */
+        noted=false;
+        report_error(&diag,last.message);
+    }
+    sample.diag=diag;
+    last.sample=sample;
+    pthread_mutex_unlock(&last.lock);
+}
+
 void reports_check_update(void)
 {
     if (status==REPORTS_OFF || (busy && job.kind==RELEASE) ||
@@ -346,10 +448,13 @@ void reports_init(const char *directory)
     if (started) reports_shutdown();
     disable();
     memset(&notices,0,sizeof notices);
-    identity[0]=delivery[0]=0;
+    identity[0]=delivery[0]=crash[0]=0;
+    game.frames=game.target=game.stage[0]=0;
+    last.saved=last.checked=discarded=noted=false;
     if (!directory || !*directory || strlen(directory)>511) return;
     snprintf(identity,sizeof identity,"%s/report-id.bin",directory);
     snprintf(delivery,sizeof delivery,"%s/delivery.log",directory);
+    snprintf(crash,sizeof crash,"%s/crash-report.pending",directory);
 }
 
 void reports_shutdown(void)
@@ -365,13 +470,21 @@ void reports_shutdown(void)
         busy=false;
     }
     job.kind=IDLE;
+    /* The game survived that error and closed normally. */
+    if (last.saved) remove(crash);
+    last.saved=false;
 }
 
 void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
                   unsigned height, unsigned pad_mask, uint32_t pc, int boot_status)
 {
     if (!enabled) {
-        if (status!=REPORTS_OFF) disable();
+        if (status!=REPORTS_OFF) {
+            disable();
+            discarded=false;
+        }
+        if (!discarded && *crash) remove(crash);
+        discarded=true;
         return;
     }
     if (!*identity) { status=REPORTS_FAILED; return; }
@@ -387,6 +500,10 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
         schedule.shot_seconds=300;
     }
     schedule.now=now;
+    report_measure(&diag,now,boot_status==2,game.frames,game.target,game.stage);
+    const ReportSample sample={.uptime=(unsigned)((now-schedule.start)/SECOND),.fps=fps,.render_height=height,
+                               .pad_mask=pad_mask,.pc=pc,.boot_status=boot_status};
+    share_sample(sample);
     schedule.shots=shots && boot_status==2;
     if (!schedule.shots) {
         schedule.ticket=0;
@@ -405,10 +522,14 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
         job.kind=IDLE;
     }
     const bool live=now<schedule.live_until;
-    if (now>=schedule.next_report || (live && now>=schedule.last_report+LIVE_REPORT_SECONDS*SECOND)) {
+    const bool urgent=diag.urgent && schedule.accepted && now>=schedule.last_report+URGENT_SECONDS*SECOND;
+    if (now>=schedule.next_report || urgent ||
+        (live && now>=schedule.last_report+LIVE_REPORT_SECONDS*SECOND)) {
         schedule.last_report=now;
         schedule.next_report=now+schedule.report_seconds*SECOND;
-        job.sample=(ReportSample){(unsigned)((now-schedule.start)/SECOND),fps,height,pad_mask,pc,boot_status};
+        diag.urgent=false;
+        job.sample=sample;
+        job.sample.diag=diag;
         enqueue(REPORT);
         return;
     }
@@ -469,6 +590,9 @@ void reports_tick(bool enabled, bool shots, uint64_t now, unsigned fps,
     status=enabled ? REPORTS_OFFLINE : REPORTS_OFF;
     update.state=enabled ? UPDATE_OFFLINE : UPDATE_OFF;
 }
+void reports_game(unsigned frames, unsigned target, const char *stage) { (void)frames; (void)target; (void)stage; }
+void reports_problem(const char *message) { (void)message; }
+void reports_fatal(const char *message) { (void)message; }
 void reports_check_update(void) {}
 bool reports_notice(char *out, size_t size) { (void)out; (void)size; return false; }
 unsigned reports_want_frame(unsigned char **rgb, int *width, int *height)

@@ -30,8 +30,11 @@ static void no_ticket(void)
 #include <stdatomic.h>
 
 static pthread_t display;
-static char id_path[128], log_path[128], install[33], session[33], previous[33];
+static char id_path[128], log_path[128], crash_path[128], install[33], session[33], previous[33];
 static atomic_uint ingests, images, cancelled, checks, polls, live, kept, closes;
+static atomic_uint crashes;
+static char report[REPORT_BODY], crash_report[REPORT_BODY]; /* the newest of each */
+static atomic_int crash_code = 200;
 static atomic_int live_height;
 static atomic_int response, release_code = 200;
 static _Atomic(const char *) controls;
@@ -92,7 +95,16 @@ int https_post(const char *host, unsigned port, const char *path, const char *ty
     const char *body = controls;
     char expected[256];
     if (!strcmp(path, "/api/v1/ingest")) {
-        assert(!strcmp(type, "application/json") && length == strlen(data));
+        assert(!strcmp(type, "application/json") && length == strlen(data) && length < REPORT_BODY);
+        if (strstr(data, "\"state\":\"crashed\"")) {
+            /* From the last run, so before the first report of this one. */
+            assert(!ingests);
+            strcpy(crash_report, data);
+            ++crashes;
+            strcpy(reply, "{\"interval\":5,\"notice_id\":77,\"notice\":\"Not for this run\"}");
+            return crash_code;
+        }
+        strcpy(report, data);
         const char *used = strstr(data, "\"session\":\"");
         assert(used);
         check_identity(used + 11);
@@ -102,7 +114,9 @@ int https_post(const char *host, unsigned port, const char *path, const char *ty
                  install, session);
         assert(!strncmp(data, expected, strlen(expected)));
         assert(strstr(data, "\"state\":\"in game\",\"detail\":\"120 fps, 2160p, 2 pads\""));
-        assert(strstr(data, "\"log\":\"boot=2 pc=0x80004000 fps=120 render=2160p pads=2\\n\"}"));
+        assert(strstr(data, "boot=2 pc=0x80004000 fps=120 render=2160p pads=2\\n\"}"));
+        /* Either nothing to say, or whole alert lines before that one. */
+        assert(strstr(data, "\"log\":\"boot=2 ") || strstr(data, "\"log\":\"[Alert] "));
         if (!ingests) assert(strstr(data, "\"uptime\":5,"));
         ++ingests;
     } else if (!strcmp(path, "/api/v1/release")) {
@@ -452,10 +466,14 @@ static void console(void)
     ReportConsole c;
     report_describe(&c, " 7.20 ", 0x07200001, "100-000000575   ");
     assert(!strcmp(c.firmware, "7.20") && !strcmp(c.hardware, "soc 100-000000575"));
-    const ReportSample s = {UINT32_MAX, UINT32_MAX, UINT32_MAX, 15, UINT32_MAX, INT32_MIN};
+    ReportSample s = {UINT32_MAX, UINT32_MAX, UINT32_MAX, 15, UINT32_MAX, INT32_MIN, false, (ReportDiagnostics){0}};
+    s.diag.fps10 = s.diag.target = s.diag.low = s.diag.freezes = s.diag.errors = s.diag.still = UINT32_MAX;
+    memset(s.diag.stage, 's', sizeof s.diag.stage - 1);
+    memset(s.diag.issue, 'i', sizeof s.diag.issue - 1);
+    memset(s.diag.alerts, 'a', sizeof s.diag.alerts - 1);
     const uint8_t ids[32] = {0};
-    char body[768];
-    assert(report_json(body, sizeof body, s, ids, &c));
+    char body[REPORT_BODY];
+    assert(report_json(body, sizeof body, &s, ids, &c));
     assert(strstr(body, "\"firmware\":\"7.20\",\"hardware\":\"soc 100-000000575\",\"state\":\"stopped\""));
     report_describe(&c, "  ", 0x07200001, "");
     assert(!strcmp(c.firmware, "7.20") && !c.hardware[0]);
@@ -468,10 +486,113 @@ static void console(void)
     memset(longest, 'x', 100);
     report_describe(&c, longest, 0, longest);
     assert(strlen(c.firmware) == 31 && strlen(c.hardware) == 67);
-    size_t size = report_json(body, sizeof body, s, ids, &c);
+    size_t size = report_json(body, sizeof body, &s, ids, &c);
     assert(size && size + 40 - strlen(GCF_REPORT_PROJECT) + 10 - strlen(GCF_REPORT_VERSION) < sizeof body);
     report_console(&c);
     assert(!c.firmware[0] && !c.hardware[0]);
+}
+
+/* Ticks once a second, with the game's frame counter. */
+static unsigned game_frames;
+static void run(unsigned from, unsigned to, unsigned fps, unsigned target, const char *stage)
+{
+    for (unsigned s = from; s <= to; ++s) {
+        reports_game(game_frames += fps, target, stage);
+        at(s * SEC);
+        usleep(1000);
+    }
+}
+
+static void problems(void)
+{
+    char before[33];
+    capture = false;
+    start("{\"shot_interval\":0}", 200);
+    assert(strstr(report, "\"diag\":{\"stage\":\"\",\"fps\":0.0,\"target\":0,") && !strstr(report, "[Alert]"));
+    /* A place is worth a line, not a report of its own. */
+    run(10, 19, 60, 60, "Baby Park");
+    assert(ingests == 1);
+    /* Five slow seconds are, 15 seconds after the last report at the earliest. */
+    run(20, 26, 30, 60, "Baby Park");
+    settle(26 * SEC, 2, REPORTS_DELIVERED);
+    assert(strstr(report, "\"stage\":\"Baby Park\",\"fps\":30.0,\"target\":60,\"low_fps\":1,\"stalls\":0,\"errors\":0,\"slow\":true,"));
+    assert(strstr(report, "[Alert] Baby Park | Now here\\n[Alert] Baby Park | Low FPS for 5 seconds: 30.0 of 60\\nboot=2"));
+    /* The lines go once. The counts stay. */
+    reports_problem("First \"fixed\" message");
+    reports_problem("Second message");
+    run(27, 38, 60, 60, "Baby Park");
+    assert(ingests == 2);
+    response = 503;
+    run(39, 42, 60, 60, "Baby Park");
+    settle(42 * SEC, 3, REPORTS_FAILED);
+    assert(!strstr(report, "Low FPS for 5 seconds: 30.0 of 60\\n") && strstr(report, "\"low_fps\":1,"));
+    /* A server that is away is not hurried, and gets the lines later. */
+    reports_problem("Third message");
+    run(43, 98, 60, 60, "Baby Park");
+    assert(ingests == 3);
+    response = 200;
+    run(99, 102, 60, 60, "Baby Park");
+    settle(102 * SEC, 4, REPORTS_DELIVERED);
+    assert(strstr(report, "\"[Alert] Baby Park | First  fixed  message\\n[Alert] Baby Park | Second message\\n"
+                          "[Alert] Baby Park | FPS recovered\\n[Alert] Baby Park | Third message\\nboot=2"));
+    assert(strstr(report, "\"errors\":3,\"slow\":false,") && strstr(report, "\"last_issue\":\"Third message\"}"));
+
+    /* A crash is saved for the next start, with this run's session. */
+    memcpy(before, session, sizeof before);
+    assert(access(crash_path, F_OK));
+    reports_fatal("call_indirect: no function at 80001234\n(\"x\")");
+    assert(!access(crash_path, R_OK) && !crashes);
+    char kept[REPORT_BODY] = "";
+    FILE *f = fopen(crash_path, "rb");
+    assert(f && fread(kept, 1, sizeof kept - 1, f) && !fclose(f));
+    /* The game closed normally after all: nothing to send. */
+    reports_shutdown();
+    assert(access(crash_path, F_OK));
+    f = fopen(crash_path, "wb");
+    assert(f && fputs(kept, f) >= 0 && !fclose(f));
+    /* The server is away for the first start and answers the second. */
+    crash_code = 0;
+    start("{}", 200);
+    assert(crashes == 1 && !access(crash_path, F_OK));
+    reports_shutdown();
+    crash_code = 200;
+    start("{}", 200);
+    assert(crashes == 2 && access(crash_path, F_OK) && !strcmp(crash_report, kept));
+    char text[128];
+    assert(!reports_notice(text, sizeof text));
+    snprintf(text, sizeof text, "\"session\":\"%s\"", before);
+    assert(strstr(crash_report, text) && strcmp(before, session));
+    assert(strstr(crash_report, "\"stage\":\"Baby Park\"") && strstr(crash_report, "\"errors\":4,"));
+    assert(strstr(crash_report, "\"last_issue\":\"call_indirect: no function at 80001234 ( x )\"}"));
+    reports_shutdown();
+    start("{}", 200);
+    assert(crashes == 2);
+
+    /* An error the game survives is reported in the same run. */
+    reports_fatal("DMA runs past main memory");
+    settle(21 * SEC, 2, REPORTS_DELIVERED);
+    assert(strstr(report, "\"state\":\"in game\"") && strstr(report, "[Alert] DMA runs past main memory\\n"));
+    /* Switching the logs off deletes the file, and none is written while off. */
+    assert(!access(crash_path, F_OK));
+    tick(22 * SEC, false, false, 2);
+    assert(access(crash_path, F_OK));
+    reports_fatal("Off");
+    assert(access(crash_path, F_OK));
+    reports_shutdown();
+    /* Also when they are off from the start. */
+    f = fopen(crash_path, "wb");
+    assert(f && fputs(kept, f) >= 0 && !fclose(f));
+    launch();
+    tick(0, false, false, 2);
+    assert(access(crash_path, F_OK));
+    reports_shutdown();
+    /* A damaged file is dropped. */
+    f = fopen(crash_path, "wb");
+    assert(f && fputs("{\"project\":", f) >= 0 && !fclose(f));
+    start("{}", 200);
+    assert(crashes == 2 && access(crash_path, F_OK));
+    reports_shutdown();
+    capture = true;
 }
 
 static void cancellation(void)
@@ -751,6 +872,7 @@ int main(void)
     display = pthread_self();
     snprintf(id_path, sizeof id_path, "%s/report-id.bin", directory);
     snprintf(log_path, sizeof log_path, "%s/delivery.log", directory);
+    snprintf(crash_path, sizeof crash_path, "%s/crash-report.pending", directory);
     assert(access(id_path, F_OK) && access(log_path, F_OK));
     defaults();
     cadence();
@@ -759,6 +881,7 @@ int main(void)
     updates();
     notices_once();
     console();
+    problems();
     cancellation();
     live_view();
     fast_live();

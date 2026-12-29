@@ -157,7 +157,8 @@ and Live View for all users of this installation. It defaults to **On**.
   no longer controls image sharing. Turn off **Send anonymous logs** to
   stop both screenshots and live pictures.
 
-With reporting on, `logs.callmebrado.xyz` receives performance data,
+With reporting on, `logs.callmebrado.xyz` receives performance data, the
+stage being played, problems such as low frame rates, freezes and crashes,
 console model, system software version, a random installation ID and a new
 session ID per launch. The installation ID links sessions. The server
 stores periodic 480×270 game screenshots. In-game text and names may appear.

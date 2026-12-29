@@ -51,6 +51,7 @@ static void fail(const char *problem)
     app.stage=FAILED;
     app.problem=problem;
     record(problem);
+    reports_problem(problem);
 }
 
 static bool path(char *out, size_t size, const char *base, const char *name)
@@ -192,6 +193,13 @@ static void report_frame(uint64_t now)
                !app.pack_setup && state==2 && app.booted;
 #ifndef GCF_OPENGL
     allow=false;
+#endif
+#ifdef GCF_GUEST
+    if (state==2) {
+        char stage[48]="";
+        const unsigned target=guest_context(stage,sizeof stage);
+        reports_game(guest_presented(),target,stage);
+    }
 #endif
     reports_tick(app.ui.anonymous_logs,allow,now,(unsigned)(app.stats.gx_fps+.5f),
                  (unsigned)app.stats.active_height,app.stats.pad_mask,GCF_ENTRY,state);

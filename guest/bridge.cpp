@@ -89,6 +89,10 @@ int guest_boot(const char *image,const char *data,int height,int widescreen,int3
 
 unsigned guest_retraces() { return g_vi_retrace_count.load(); }
 unsigned guest_presented() { return presented; }
+extern "C" __attribute__((weak)) unsigned guest_context(char *stage, size_t size) {
+    if (size) *stage=0;
+    return 0;
+}
 unsigned guest_peak() { return audio_peak(); }
 
 int guest_options(int volume,int dead_zone,int sensitivity,int widescreen,int anisotropy) {

@@ -57,6 +57,7 @@ void guest_tuning(const Tuning *t) { assert(control_word(t)); }
 unsigned guest_peak(void) { return 22; }
 unsigned guest_retraces(void) { return frames; }
 unsigned guest_presented(void) { return frames; }
+unsigned guest_context(char *stage, size_t size) { if (size) *stage = 0; return 0; }
 unsigned guest_midpoints(void) { return 0; }
 int guest_options(int volume,int dead,int sensitivity,int wide,int af)
 {

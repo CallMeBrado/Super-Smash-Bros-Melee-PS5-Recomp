@@ -8,6 +8,8 @@ export TMPDIR="$PWD/.local/tmp" PYTHONDONTWRITEBYTECODE=1
 out=build/check/reports
 mkdir -p "$out" "$TMPDIR"
 flags="-O2 -Wall -Wextra -Werror -Isrc -Iplatform -Ibuild/pulse/gen"
+clang -std=gnu11 $flags tests/diagnostics_test.c -o "$out/diagnostics"
+"$out/diagnostics"
 clang -std=gnu11 $flags -pthread tests/reports_test.c src/reports.c -o "$out/offline"
 "$out/offline"
 clang -std=gnu11 $flags -pthread -DGCF_HTTPS tests/reports_test.c src/reports.c -o "$out/worker"

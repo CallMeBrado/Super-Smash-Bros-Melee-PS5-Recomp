@@ -2,6 +2,7 @@
 #pragma once
 #include "app.h"
 #include "tuning.h"
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,6 +13,11 @@ int guest_boot(const char *image, const char *data_dir, int height, int widescre
 unsigned guest_texture_pack(const char *data_dir, int enabled);
 unsigned guest_retraces(void);
 unsigned guest_presented(void);
+/* For the anonymous reports, on the display thread. Write a fixed name for
+ * where the player is, such as a course, or leave it empty. Return the frame
+ * rate the game should have now, or 0 where it is not judged. A title can
+ * define this in games/<slug>/src. */
+unsigned guest_context(char *stage, size_t size);
 unsigned guest_midpoints(void);
 unsigned guest_peak(void);
 /* Direct samples go through the runtime's synchronized SI channel API. */
